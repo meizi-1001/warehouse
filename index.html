@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>无人行车库区 · 数字孪生演示</title>
+    <style>
+      :root {
+        --bg: #070b11;
+        --panel: #0c131c;
+        --line: #1b2836;
+        --text: #cdd9e6;
+        --muted: #71869c;
+        --accent: #22d3ee;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; background: radial-gradient(circle at 50% 0%, #0e1826 0%, #05080d 60%); color: var(--text); font: 14px/1.6 system-ui, 'Microsoft YaHei', sans-serif; }
+      .wrap { max-width: 900px; margin: 0 auto; padding: 64px 24px 80px; }
+      h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; letter-spacing: .3px; }
+      .sub { color: var(--muted); font-family: var(--mono); font-size: 12px; margin-bottom: 34px; }
+      .cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+      a.card {
+        display: block; text-decoration: none; color: inherit; background: linear-gradient(180deg, var(--panel), #0a1018);
+        border: 1px solid var(--line); border-radius: 12px; padding: 20px; transition: .18s;
+      }
+      a.card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 10px 30px rgba(34, 211, 238, .08); }
+      .card .t { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+      .card .t span { color: var(--accent); margin-right: 8px; }
+      .card .d { font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+      .card .u { margin-top: 10px; font-family: var(--mono); font-size: 11px; color: #4f6b84; word-break: break-all; }
+      .tip { margin-top: 34px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 12.5px; }
+      .tip b { color: #a9bccd; }
+      code { font-family: var(--mono); font-size: 11.5px; color: var(--accent); background: #0b1520; border: 1px solid var(--line); padding: 1px 6px; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>无人行车库区 · 数字孪生演示</h1>
+      <div class="sub">crane yard digital twin · 3D scene / database view / real-time twin</div>
+
+      <div class="cards">
+        <a class="card" href="./digital-twin/index.html">
+          <div class="t"><span>▣</span>完整演示系统</div>
+          <div class="d">
+            左侧菜单：3D场景（21 个 glTF 装配模型）、数据库展示（材料/库位/行车/指令）、数字孪生驾驶舱、坐标调试。<br />
+            需要 http 环境（GitHub Pages 即可），模型共约 54 MB，首次加载稍慢。
+          </div>
+          <div class="u">/digital-twin/index.html</div>
+        </a>
+
+        <a class="card" href="./single/index.html">
+          <div class="t"><span>◈</span>单文件版（免安装）</div>
+          <div class="d">
+            2.15 MB 一个 html：菜单 + 数据库展示 + 数字孪生驾驶舱全部内联。<br />
+            可直接双击本地打开，也可在线访问；不含 3D场景的 54 MB 模型。
+          </div>
+          <div class="u">/single/index.html</div>
+        </a>
+      </div>
+
+      <div class="tip">
+        <b>说明</b>：完整系统里的「3D场景」依赖本地 glTF 模型（http 加载）；单文件版把孪生与数据库页内联，适合快速分享与离线演示。
+        文档见 <code>README-2.0.md</code>，同步到 Git 的步骤见 <code>同步到GitHub.md</code>。
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>数字孪生驾驶舱 · 无人行车库区</title>
+    <link rel="stylesheet" href="./assets/app.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./js/vendor/three.module.js"
+        }
+      }
+    </script>
+    <script>
+      // 诊断模式（?diag=1）：把脚本异常与渲染心跳回写到静态服务器访问日志，便于无人值守排查。
+      // 正常演示时不产生任何额外请求。
+      if (location.search.includes('diag')) {
+        const report = (kind, msg) => {
+          fetch(`/__diag?kind=${kind}&msg=${encodeURIComponent(String(msg).slice(0, 300))}`).catch(() => {});
+        };
+        window.addEventListener('error', e => report('error', `${e.message} @${e.filename}:${e.lineno}`));
+        window.addEventListener('unhandledrejection', e => report('reject', (e.reason && (e.reason.stack || e.reason.message)) || e.reason));
+        setInterval(() => report('alive', `frames=${window.__twinFrames || 0} fps=${document.getElementById('pill-fps')?.textContent || ''} src=${document.getElementById('pill-source')?.textContent || ''} lat=${document.getElementById('pill-latency')?.textContent || ''}`), 2500);
+      }
+    </script>
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar">
+        <div class="brand">
+          <span class="logo">◈</span>
+          <div class="brand-text">
+            <div class="title">数字孪生驾驶舱 <span class="tag">无人行车库区</span></div>
+            <div class="subtitle" id="scenario-name">正在初始化…</div>
+          </div>
+        </div>
+
+        <div class="status-strip">
+          <div class="stat"><span class="k">数据源</span><span class="v accent" id="pill-source">仿真引擎</span></div>
+          <div class="stat"><span class="k">同步延时</span><span class="v" id="pill-latency">-- ms</span></div>
+          <div class="stat"><span class="k">孪生残差</span><span class="v" id="pill-residual">-- %</span></div>
+          <div class="stat"><span class="k">渲染</span><span class="v" id="pill-fps">-- FPS</span></div>
+          <div class="stat"><span class="k">时间尺度</span><span class="v accent" id="pill-scale">8×</span></div>
+          <div class="stat"><span class="k">5G 链路</span><span class="v" id="pill-link">--</span></div>
+        </div>
+
+        <div class="actions">
+          <div class="seg" id="speed-seg">
+            <button type="button" data-speed="1">1×</button>
+            <button type="button" data-speed="8" class="active">8×</button>
+            <button type="button" data-speed="32">32×</button>
+            <button type="button" data-speed="128">128×</button>
+          </div>
+          <button type="button" class="btn" id="btn-source">接入真实后端</button>
+          <button type="button" class="btn ghost" id="btn-export">导出运行数据</button>
+        </div>
+      </header>
+
+      <main>
+        <section id="stage">
+          <canvas id="scene"></canvas>
+          <div id="labels"></div>
+          <div id="legend">
+            <span><i class="dot" style="background: #5b7f9e"></i>库存</span>
+            <span><i class="dot" style="background: #22d3ee"></i>待入库</span>
+            <span><i class="dot" style="background: #f59e0b"></i>吊运中</span>
+            <span><i class="dot" style="background: #1f4b6e"></i>空库位</span>
+          </div>
+          <div id="toasts"></div>
+          <div id="hint">左键旋转 · 滚轮缩放 · 右键平移 · 点击右侧行车卡片可聚焦</div>
+        </section>
+
+        <aside id="panels">
+          <section class="card" id="card-cranes">
+            <header>
+              <h3>实时映射 <em>设备层 · 毫秒级</em></h3>
+              <span class="badge" id="crane-count">--</span>
+            </header>
+            <div class="crane-list" id="crane-list"></div>
+          </section>
+
+          <section class="card" id="card-physics">
+            <header><h3>多物理量耦合 <em>机械 · 电气 · 热 · 振动</em></h3></header>
+            <div class="sensor-values" id="sensor-values"></div>
+            <canvas id="chart-physics" class="chart"></canvas>
+            <div class="chips" id="physics-legend"></div>
+          </section>
+
+          <section class="card" id="card-kpi">
+            <header><h3>运行 KPI <em>秒级 / 班次级</em></h3></header>
+            <div class="kpi-grid" id="kpi-grid"></div>
+            <canvas id="chart-kpi" class="chart short"></canvas>
+          </section>
+
+          <section class="card" id="card-opt">
+            <header><h3>设计迭代优化 <em>孪生体 → 物理实体</em></h3></header>
+            <div class="opt-params" id="opt-params"></div>
+            <div class="opt-compare" id="opt-compare"></div>
+            <div class="row">
+              <button type="button" class="btn primary" id="btn-adopt">采纳参数并下发</button>
+              <button type="button" class="btn ghost" id="btn-reset-opt">恢复默认</button>
+            </div>
+            <p class="tip">调参后孪生体在线预测节拍与能耗；采纳即写回仿真引擎，等价于向 PLC 下发新参数。</p>
+          </section>
+
+          <section class="card" id="card-sensor-io">
+            <header><h3>传感器互动 <em>物理感知 → 孪生体</em></h3></header>
+            <div class="sensor-io" id="sensor-io"></div>
+          </section>
+
+          <section class="card" id="card-events">
+            <header>
+              <h3>事件与告警</h3>
+              <span class="badge" id="event-count">0</span>
+            </header>
+            <ul class="event-list" id="event-list"></ul>
+          </section>
+        </aside>
+      </main>
+
+      <footer id="timeline">
+        <button type="button" class="btn icon" id="btn-play" title="回放/实时切换">⏸</button>
+        <span class="tl-label">运行数据回放</span>
+        <input type="range" id="scrub" min="0" max="0" value="0" />
+        <span class="tl-time" id="tl-time">实时</span>
+        <span class="tl-meta" id="tl-meta">缓冲区 0 帧</span>
+      </footer>
+    </div>
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>坐标调试 · 钢卷鞍座定位</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d0d1a;color:#ccc;overflow:hidden;height:100vh}
+#info{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:rgba(10,10,30,.9);border:1px solid #2a2a44;border-radius:20px;padding:6px 18px;font-size:12px;color:#aab;z-index:10;display:flex;gap:24px;align-items:center;white-space:nowrap}
+#info .hl{color:#8ab4ff}
+#info .mk{color:#4facfe}
+#copy{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#2a3a6a;border:1px solid #3a5a9a;color:#cfe0ff;padding:6px 20px;border-radius:20px;font-size:12px;cursor:pointer;z-index:10}
+#copy:hover{background:#3a5a9a;color:#fff}
+#hint{position:fixed;bottom:60px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,.15);font-size:12px;z-index:10;pointer-events:none}
+#loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(13,13,26,.85);z-index:5;color:#8ab4ff;font-size:14px;flex-direction:column;gap:12px}
+#loading .spin{width:36px;height:36px;border:3px solid rgba(255,255,255,.08);border-top-color:#4facfe;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#loading .sub{font-size:12px;color:#667}
+</style>
+</head>
+<body>
+
+<div id="info">
+  <span>🎯 悬停坐标: <span class="hl" id="hover-xyz">x:-- y:-- z:--</span></span>
+  <span>📌 标记坐标: <span class="mk" id="mark-xyz">x:-- y:-- z:--</span></span>
+</div>
+<button id="copy">📋 复制标记坐标</button>
+<div id="hint">🖱 左键旋转 · 滚轮缩放 · 悬停看坐标 · 左键单击标记鞍座位置</div>
+<div id="loading"><div class="spin"></div><div>⏳ 加载模型中...</div><div class="sub" id="load-prog">0 / 0</div></div>
+
+<script type="importmap">
+{"imports":{"three":"./vendor/three-0.160.0/build/three.module.js","three/addons/":"./vendor/three-0.160.0/examples/jsm/"}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+
+const degToRad = d => d * Math.PI / 180;
+
+// ===== 模型定义（与主场景一致） =====
+function genSaddles() {
+    const zs = [221.91, 225.01, 228.01, 230.86, 233.71];
+    const baseX = [19.7, 20.7, 19.7, 20.7, 19.7];
+    const coords = [];
+    for (let g = 0; g < 161; g++) {
+        const off = g * 2.95;
+        coords.push([baseX[0]+off,0,zs[0]],[baseX[1]+off,0,zs[1]],[baseX[2]+off,0,zs[2]],[baseX[3]+off,0,zs[3]],[baseX[4]+off,0,zs[4]]);
+    }
+    return coords;
+}
+const raw = genSaddles();
+let sz = 0; raw.forEach(c => sz += c[2]);
+const avgZ = sz / raw.length;
+const saddleDefs = raw.map((c,i) => ({
+    label: '鞍座'+(i+1),
+    path: 'models/saddle/saddle/saddle.gltf',
+    pos: [c[0], c[1], c[2]-avgZ], rot: [0,0,0]
+}));
+
+const FIXED_MODELS = [
+    { label: '端头A', path: 'models/orbit/orbit_end/orbit_end.gltf', pos: [3, 0, -17], rot: [degToRad(270), 0, 0] },
+    { label: '端头B', path: 'models/orbit/orbit_end/orbit_end.gltf', pos: [3, 0, 17], rot: [degToRad(270), 0, 0] },
+    { label: '顶部', path: 'models/orbit/orbit_top/orbit_top.gltf', pos: [3, 18, 0], rot: [degToRad(270), 0, 0] },
+    { label: '机组1型', path: 'models/unit/unit_type1/unit_type1.gltf', pos: [88.5, 0, -11], rot: [degToRad(270), 0, 0] },
+    { label: '机组2型', path: 'models/unit/unit_type2/unit_type2.gltf', pos: [13, 0, 24.5], rot: [degToRad(270), 0, 0] },
+    { label: '机组3型', path: 'models/unit/unit_type3/unit_type3.gltf', pos: [164.5, 0, 13.5], rot: [degToRad(270), 0, 0] },
+    { label: '机组4型', path: 'models/unit/unit_type4/unit_type4.gltf', pos: [104, 0, 13.5], rot: [degToRad(270), 0, 0] },
+    { label: '钢卷', path: 'models/coil/coil.gltf', pos: [28, 4, -6], rot: [degToRad(270), 0, degToRad(90)] }
+];
+saddleDefs.forEach(s => FIXED_MODELS.push({ label: s.label, path: s.path, pos: s.pos, rot: s.rot }));
+
+const ADJUSTABLE = [
+    { label: '大型车辆1', path: 'models/vehicle/vehicle/vehicle.gltf', pos: [8, 11, 0], rot: [degToRad(270), 0, 0] },
+    { label: '大型车辆2', path: 'models/vehicle/vehicle/vehicle.gltf', pos: [28, 11, 0], rot: [degToRad(270), 0, 0] },
+    { label: '大型车辆3', path: 'models/vehicle/vehicle/vehicle.gltf', pos: [58, 11, 0], rot: [degToRad(270), 0, 0] },
+    { label: '大型车辆4', path: 'models/vehicle/vehicle/vehicle.gltf', pos: [88, 11, 0], rot: [degToRad(270), 0, 0] },
+    { label: '小型车辆1', path: 'models/vehicle/vehicle_small/vehicle_small.gltf', pos: [8, 13, 0], rot: [degToRad(270), 0, 0] },
+    { label: '小型车辆2', path: 'models/vehicle/vehicle_small/vehicle_small.gltf', pos: [28, 13, 0], rot: [degToRad(270), 0, 0] },
+    { label: '夹钳上2', path: 'models/clamp/clamp_top/clamp_top.gltf', pos: [28, 3.5, -4], rot: [degToRad(270), 0, 0] },
+    { label: '吊钩2', path: 'models/clamp/hook/hook.gltf', pos: [28, 6.5, -5], rot: [degToRad(270), 0, degToRad(90)] },
+    { label: '吊钩6', path: 'models/clamp/hook/hook.gltf', pos: [28, 6.5, -3], rot: [degToRad(270), 0, degToRad(270)] }
+];
+
+// ===== 场景 =====
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0d1a);
+scene.fog = new THREE.Fog(0x0d0d1a, 120, 400);
+const camera = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 1000);
+camera.position.set(60, 50, 80); camera.lookAt(40, 0, 0);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+document.body.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.target.set(40, 0, 0); controls.update();
+
+scene.add(new THREE.AmbientLight(0x334466, 0.6));
+scene.add(new THREE.HemisphereLight(0x88ccff, 0x443322, 0.8));
+const sun = new THREE.DirectionalLight(0xffeedd, 2.5);
+sun.position.set(60, 120, 80); sun.castShadow = true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 400;
+sun.shadow.camera.left = -100; sun.shadow.camera.right = 100;
+sun.shadow.camera.top = 100; sun.shadow.camera.bottom = -100;
+scene.add(sun);
+
+const gnd = new THREE.Mesh(new THREE.PlaneGeometry(400, 200), new THREE.MeshStandardMaterial({ color: 0x1a1a28, roughness: 0.95 }));
+gnd.rotation.x = -Math.PI/2; gnd.position.y = -1.1; gnd.receiveShadow = true; scene.add(gnd);
+const grid = new THREE.GridHelper(300, 30, 0x4a6a9a, 0x2a3a5a); grid.position.y = -1; scene.add(grid);
+
+// ===== 加载 =====
+const loader = new GLTFLoader();
+const draco = new DRACOLoader();
+draco.setDecoderPath('/draco/'); draco.setDecoderConfig({ type: 'js' });
+loader.setDRACOLoader(draco);
+
+const total = FIXED_MODELS.length + ADJUSTABLE.length;
+let loaded = 0;
+const loadProg = document.getElementById('load-prog');
+function upd(){ loadProg.textContent = loaded + ' / ' + total; }
+
+function loadModel(def) {
+    loader.load(def.path, gltf => {
+        const m = gltf.scene;
+        m.position.set(def.pos[0], def.pos[1], def.pos[2]);
+        m.rotation.set(def.rot[0], def.rot[1], def.rot[2]);
+        m.traverse(c => { if (c.isMesh) { c.castShadow = c.receiveShadow = true; } });
+        scene.add(m);
+        loaded++; upd();
+        if (loaded === total) document.getElementById('loading').style.display = 'none';
+    }, undefined, () => { loaded++; upd(); });
+}
+FIXED_MODELS.forEach(loadModel);
+ADJUSTABLE.forEach(loadModel);
+
+// ===== 坐标拾取 =====
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let hoverSphere = null, markSphere = null, marked = null;
+
+function makeSphere(color) {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 12), new THREE.MeshBasicMaterial({ color: color }));
+    s.visible = false; scene.add(s); return s;
+}
+hoverSphere = makeSphere(0xffaa44);
+markSphere = makeSphere(0x4facfe);
+
+function pick(e) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(scene.children, true);
+    if (!hits.length) return null;
+    return hits[0].point;
+}
+
+renderer.domElement.addEventListener('pointermove', e => {
+    const p = pick(e);
+    if (p) {
+        hoverSphere.position.copy(p); hoverSphere.visible = true;
+        document.getElementById('hover-xyz').textContent =
+            'x:' + p.x.toFixed(2) + ' y:' + p.y.toFixed(2) + ' z:' + p.z.toFixed(2);
+    } else { hoverSphere.visible = false; }
+});
+renderer.domElement.addEventListener('click', e => {
+    const p = pick(e);
+    if (p) {
+        marked = p.clone(); marked.y = Math.max(marked.y, 0);
+        markSphere.position.copy(marked); markSphere.visible = true;
+        document.getElementById('mark-xyz').textContent =
+            'x:' + marked.x.toFixed(2) + ' y:' + marked.y.toFixed(2) + ' z:' + marked.z.toFixed(2);
+    }
+});
+document.getElementById('copy').onclick = () => {
+    if (marked) {
+        navigator.clipboard.writeText('{ x: ' + marked.x.toFixed(2) + ', y: ' + marked.y.toFixed(2) + ', z: ' + marked.z.toFixed(2) + ' }')
+            .then(() => { document.getElementById('copy').textContent = '✅ 已复制'; setTimeout(() => document.getElementById('copy').textContent = '📋 复制标记坐标', 1500); });
+    }
+};
+
+// ===== 动画 =====
+function animate(){ requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); }
+animate();
+</script>
+</body>
+</html>

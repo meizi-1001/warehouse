@@ -1,0 +1,1886 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D场景 · 最终版</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: #0d0d1a;
+            color: #ccc;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        #toolbar {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 8px 20px;
+            background: #1a1a2e;
+            border-bottom: 1px solid #2a2a44;
+            flex-shrink: 0;
+            z-index: 10;
+        }
+        #toolbar .brand { color: #8ab4ff; font-weight: 600; font-size: 15px; }
+        #toolbar .badge { background: #2a3a6a; padding: 2px 12px; border-radius: 30px; font-size: 12px; color: #8ab4ff; }
+        #toolbar .badge strong { color: #fff; }
+        #toolbar .spacer { flex: 1; }
+        #toolbar .status { font-size: 12px; color: #667; }
+
+        #main { display: flex; flex: 1; overflow: hidden; }
+
+        /* ===== 侧边栏（零件 + 总成列表） ===== */
+        #sidebar {
+            width: 210px;
+            min-width: 210px;
+            background: #141428;
+            border-right: 1px solid #2a2a44;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .side-title {
+            padding: 8px 14px;
+            font-size: 11px;
+            color: #556;
+            border-bottom: 1px solid #2a2a44;
+            letter-spacing: 1px;
+            font-weight: 700;
+            flex-shrink: 0;
+            background: #181830;
+        }
+        #assembly-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 4px 0;
+        }
+        .a-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 12px;
+            font-size: 12px;
+            color: #8ab4ff;
+            cursor: pointer;
+            border-left: 3px solid transparent;
+        }
+        .a-item:hover { background: #1e1e3a; }
+        .a-item.active { background: #1a2a50; border-left-color: #4facfe; color: #fff; }
+        .a-item .aname { flex: 1; }
+        .a-item .tag { font-size: 10px; color: #4facfe; }
+        .tb-btn {
+            background: #2a3a6a;
+            border: 1px solid #3a5a9a;
+            color: #cfe0ff;
+            padding: 4px 12px;
+            border-radius: 14px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .tb-btn:hover { background: #3a5a9a; color: #fff; }
+        .tb-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        #viewport {
+            flex: 1;
+            position: relative;
+            background: #0d0d1a;
+            overflow: hidden;
+        }
+        #viewport canvas { display: block; width: 100%; height: 100%; }
+
+        #panel {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            background: rgba(10, 10, 30, 0.88);
+            backdrop-filter: blur(8px);
+            border: 1px solid #2a2a44;
+            border-radius: 12px;
+            padding: 12px 16px;
+            min-width: 260px;
+            pointer-events: auto;
+            z-index: 20;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+            display: none;
+            max-height: 70vh;
+            overflow-y: auto;
+        }
+        #panel.visible { display: block; }
+        #panel .title {
+            color: #8ab4ff;
+            font-size: 12px;
+            font-weight: 600;
+            margin-bottom: 6px;
+        }
+        #panel .row {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            margin-bottom: 2px;
+        }
+        #panel .row label {
+            width: 16px;
+            font-size: 10px;
+            color: #889;
+            font-weight: 600;
+            flex-shrink: 0;
+        }
+        #panel .row input[type="range"] {
+            flex: 1;
+            height: 3px;
+            background: #2a2a4a;
+            border-radius: 2px;
+            outline: none;
+            -webkit-appearance: none;
+        }
+        #panel .row input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #4facfe;
+            cursor: pointer;
+        }
+        #panel .row input[type="number"] {
+            width: 50px;
+            background: #1a1a2e;
+            color: #ccc;
+            border: 1px solid #2a2a44;
+            border-radius: 4px;
+            padding: 2px 4px;
+            font-size: 10px;
+            font-family: monospace;
+        }
+        #panel .row .val {
+            min-width: 40px;
+            font-size: 10px;
+            color: #aab;
+            text-align: right;
+            font-family: monospace;
+        }
+        .row-label {
+            color: #667;
+            font-size: 9px;
+            letter-spacing: 0.5px;
+            margin-top: 4px;
+            margin-bottom: 2px;
+        }
+
+        #loading {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(13, 13, 26, 0.85);
+            z-index: 5;
+            color: #8ab4ff;
+            font-size: 14px;
+            pointer-events: none;
+            flex-direction: column;
+            gap: 12px;
+        }
+        #loading .spinner {
+            width: 36px;
+            height: 36px;
+            border: 3px solid rgba(255, 255, 255, 0.08);
+            border-top-color: #4facfe;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        #loading .sub { font-size: 12px; color: #667; }
+        #loading.hide { opacity: 0; pointer-events: none; }
+
+        #hint {
+            position: absolute;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.06);
+            font-size: 11px;
+            pointer-events: none;
+            letter-spacing: 1px;
+        }
+
+        /* ===== 数字孪生实时数据面板 ===== */
+        #twin-panel {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            background: rgba(10, 10, 30, 0.92);
+            backdrop-filter: blur(8px);
+            border: 1px solid #2a2a44;
+            border-radius: 10px;
+            padding: 10px 12px;
+            min-width: 220px;
+            max-width: 280px;
+            max-height: 62vh;
+            overflow-y: auto;
+            z-index: 25;
+            font-size: 11px;
+            display: none;
+        }
+        #twin-panel .title { color: #8ab4ff; font-weight: 600; margin-bottom: 6px; font-size: 12px; }
+        #twin-panel .crane-card {
+            padding: 6px 8px;
+            border: 1px solid #2a2a44;
+            border-radius: 6px;
+            margin-bottom: 6px;
+            background: #16162e;
+        }
+        #twin-panel .crane-card .code { color: #fff; font-weight: 600; }
+        #twin-panel .crane-card .coord { color: #aab; font-family: monospace; margin-top: 2px; }
+        #twin-panel .twin-err { color: #f87171; }
+        #twin-panel .twin-muted { color: #667; }
+
+        @media (max-width: 700px) {
+            #panel { min-width: 220px; padding: 10px 12px; right: 10px; bottom: 10px; }
+            #panel .row input[type="number"] { width: 40px; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="toolbar">
+    <span class="brand">🧩 3D 场景 · 总成系统</span>
+    <span class="spacer"></span>
+    <span class="status" id="status-text">就绪</span>
+</div>
+
+<div id="main">
+    <div id="sidebar">
+        <div class="side-title">🧩 运输组（点击查看/配置）</div>
+        <button class="tb-btn" id="btn-toggle-coord" title="显示/隐藏坐标系（网格 + 坐标轴 + 原点）" style="margin:8px 12px;">🕶️ 隐藏坐标系</button>
+        <div id="assembly-list"></div>
+    </div>
+    <div id="viewport">
+        <div id="loading">
+            <div class="spinner"></div>
+            <div>⏳ 加载模型中...</div>
+            <div class="sub" id="load-progress">0 / 0</div>
+        </div>
+        <div id="hint">运输组由实时 monitor 数据驱动 · 空闲行车静止显示 · 面板标注空钩/载货 · 点击零件聚焦</div>
+        <!-- 数字孪生实时数据面板 -->
+        <div id="twin-panel">
+            <div class="title">🛰️ 数字孪生 · 实时监控</div>
+            <div id="twin-body">连接中…</div>
+        </div>
+        <div id="panel">
+            <div class="title" id="panel-title">模型</div>
+            <div class="row"><label>X</label><input type="range" id="sl-x" min="-1500" max="1500" step="0.5" value="0"><input type="number" id="num-x" value="0" step="0.5"><span class="val" id="val-x">0.0</span></div>
+            <div class="row"><label>Y</label><input type="range" id="sl-y" min="-1500" max="1500" step="0.5" value="0"><input type="number" id="num-y" value="0" step="0.5"><span class="val" id="val-y">0.0</span></div>
+            <div class="row"><label>Z</label><input type="range" id="sl-z" min="-1500" max="1500" step="0.5" value="0"><input type="number" id="num-z" value="0" step="0.5"><span class="val" id="val-z">0.0</span></div>
+            <div class="row-label">旋转 (度)</div>
+            <div class="row"><label>Rx</label><input type="range" id="sl-rx" min="0" max="360" step="0.5" value="0"><input type="number" id="num-rx" value="0" step="0.5"><span class="val" id="val-rx">0.0°</span></div>
+            <div class="row"><label>Ry</label><input type="range" id="sl-ry" min="0" max="360" step="0.5" value="0"><input type="number" id="num-ry" value="0" step="0.5"><span class="val" id="val-ry">0.0°</span></div>
+            <div class="row"><label>Rz</label><input type="range" id="sl-rz" min="0" max="360" step="0.5" value="0"><input type="number" id="num-rz" value="0" step="0.5"><span class="val" id="val-rz">0.0°</span></div>
+        </div>
+    </div>
+</div>
+
+<script type="importmap">
+{
+    "imports": {
+        "three": "./vendor/three-0.160.0/build/three.module.js",
+        "three/addons/": "./vendor/three-0.160.0/examples/jsm/"
+    }
+}
+</script>
+
+<script type="module">
+// ============================================================
+// 最终场景 - 直接嵌入HTML
+// 固定：轨道、6个机组、交叉鞍座×3、钢卷、805个鞍座
+// 可调：RGV、卡车、大型车辆×4、小型车辆×4、夹钳上×4、吊钩×8
+// ============================================================
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+// ---------- 工具函数 ----------
+function degToRad(deg) { return deg * Math.PI / 180; }
+
+// ============================================================
+// 🧩 集中场景配置 —— 新项目接入只改这里（其余代码全部从此派生）
+// ------------------------------------------------------------
+//   staticModels      静态装饰件（轨道/机组/交叉鞍座/钢卷源模型）→ 加载为「固定模型」，不参与侧栏选择
+//   adjustableModels  行车组零件（大车/小车/夹钳/吊钩）→ 加载为「可调模型」，侧栏可选择
+//   saddlePlaceholder 离线占位鞍座（连上后端后由库位数据重建，占位自动让位）
+//   group             运输组生成规则（行车台数/组名/组内成员标签/演示场景序号）
+//   physics           数字孪生物理参数（跨宽中心/起升比例/钢卷驻留高度等）
+//   twin              数字孪生 API 绑定 + 行车号→总成名规则 + 轮询配置
+// ============================================================
+const WMS_SCENE_CONFIG = {
+    staticModels: [
+        { label: '端头A', path: 'models/orbit/orbit_end/orbit_end.gltf', pos: [3, 0, -17], rot: [degToRad(270), 0, 0] },
+        { label: '端头B', path: 'models/orbit/orbit_end/orbit_end.gltf', pos: [3, 0, 17], rot: [degToRad(270), 0, 0] },
+        { label: '顶部', path: 'models/orbit/orbit_top/orbit_top.gltf', pos: [3, 18, 0], rot: [degToRad(270), 0, 0] },
+        { label: '机组1型', path: 'models/unit/unit_type1/unit_type1.gltf', pos: [88.5, 0, -11], rot: [degToRad(270), 0, 0] },
+        { label: '机组2型', path: 'models/unit/unit_type2/unit_type2.gltf', pos: [13, 0, 24.5], rot: [degToRad(270), 0, 0] },
+        { label: '机组3型', path: 'models/unit/unit_type3/unit_type3.gltf', pos: [164.5, 0, 13.5], rot: [degToRad(270), 0, 0] },
+        { label: '机组4型', path: 'models/unit/unit_type4/unit_type4.gltf', pos: [104, 0, 13.5], rot: [degToRad(270), 0, 0] },
+        { label: '机组4复制型', path: 'models/unit/unit_type4/unit_type4.gltf', pos: [258, 0, 13], rot: [degToRad(270), 0, 0] },
+        { label: '机组3复制型', path: 'models/unit/unit_type3/unit_type3.gltf', pos: [320.5, 0, 13], rot: [degToRad(270), 0, 0] },
+        { label: '交叉鞍座1', path: 'models/saddle/handover_saddle_type1/handover_saddle_type1.gltf', pos: [4.5, 0, 38.5], rot: [degToRad(270), 0, 0] },
+        { label: '交叉鞍座2', path: 'models/saddle/handover_saddle_type2/handover_saddle_type2.gltf', pos: [11, 0, 3], rot: [degToRad(270), 0, degToRad(90)] },
+        { label: '交叉鞍座3', path: 'models/saddle/handover_saddle_type3/handover_saddle_type3.gltf', pos: [6, 0, 13], rot: [degToRad(270), 0, 0] },
+        { label: '钢卷', path: 'models/coil/coil.gltf', pos: [8, 4, 0], rot: [degToRad(270), 0, degToRad(90)], role: 'coil' }
+    ],
+    adjustableModels: [
+        { label: '转运台车', path: 'models/transfer_trolley/transfer_trolley.gltf', pos: [6.5, 0, 8], rot: [degToRad(270), 0, degToRad(90)] },
+        { label: 'RGV小托车', path: 'models/RGV/rgv_stroller_s/rgv_stroller_s.gltf', pos: [11, 0.5, 0], rot: [degToRad(270), 0, 0] },
+        { label: 'RGV大托车', path: 'models/RGV/rgv_stroller_l/rgv_stroller_l.gltf', pos: [11, 0, 0], rot: [degToRad(270), 0, degToRad(180)] },
+        { label: 'RGV-2型', path: 'models/RGV/rgv_type2/rgv_type2.gltf', pos: [4.5, 0, 32], rot: [degToRad(270), 0, 0] },
+        { label: 'RGV-4型', path: 'models/RGV/rgv_type4/rgv_type4.gltf', pos: [0, 0, -34.5], rot: [degToRad(270), 0, degToRad(90)] },
+        { label: '卡车', path: 'models/truck/truck.gltf', pos: [4, 0, -25.5], rot: [degToRad(270), 0, degToRad(180)] },
+        { label: '大型车辆1', path: 'models/vehicle/vehicle/vehicle.gltf', pos: [8, 11, 0], rot: [degToRad(270), 0, 0], role: 'truck' },
+        { label: '大型车辆2', path: 'models/vehicle/vehicle/vehicle.gltf', pos: [28, 11, 0], rot: [degToRad(270), 0, 0], role: 'truck' },
+        { label: '大型车辆3', path: 'models/vehicle/vehicle/vehicle.gltf', pos: [58, 11, 0], rot: [degToRad(270), 0, 0], role: 'truck' },
+        { label: '大型车辆4', path: 'models/vehicle/vehicle/vehicle.gltf', pos: [88, 11, 0], rot: [degToRad(270), 0, 0], role: 'truck' },
+        { label: '小型车辆1', path: 'models/vehicle/vehicle_small/vehicle_small.gltf', pos: [8, 13, 0], rot: [degToRad(270), 0, 0], role: 'trolley' },
+        { label: '小型车辆2', path: 'models/vehicle/vehicle_small/vehicle_small.gltf', pos: [28, 13, 0], rot: [degToRad(270), 0, 0], role: 'trolley' },
+        { label: '小型车辆3', path: 'models/vehicle/vehicle_small/vehicle_small.gltf', pos: [58, 13, 0], rot: [degToRad(270), 0, 0], role: 'trolley' },
+        { label: '小型车辆4', path: 'models/vehicle/vehicle_small/vehicle_small.gltf', pos: [88, 13, 0], rot: [degToRad(270), 0, 0], role: 'trolley' },
+        { label: '夹钳上1', path: 'models/clamp/clamp_top/clamp_top.gltf', pos: [8, 1.5, 0], rot: [degToRad(270), 0, 0], role: 'clamp' },
+        { label: '夹钳上2', path: 'models/clamp/clamp_top/clamp_top.gltf', pos: [28, 3.5, -4], rot: [degToRad(270), 0, 0], role: 'clamp' },
+        { label: '夹钳上3', path: 'models/clamp/clamp_top/clamp_top.gltf', pos: [58, 2, -8.5], rot: [degToRad(270), 0, 0], role: 'clamp' },
+        { label: '夹钳上4', path: 'models/clamp/clamp_top/clamp_top.gltf', pos: [88, 0, -14], rot: [degToRad(270), 0, 0], role: 'clamp' },
+        { label: '吊钩1', path: 'models/clamp/hook/hook.gltf', pos: [8, 4.5, -1], rot: [degToRad(270), 0, degToRad(90)], role: 'hook' },
+        { label: '吊钩2', path: 'models/clamp/hook/hook.gltf', pos: [28, 6.5, -5], rot: [degToRad(270), 0, degToRad(90)], role: 'hook' },
+        { label: '吊钩3', path: 'models/clamp/hook/hook.gltf', pos: [58, 5, -9.5], rot: [degToRad(270), 0, degToRad(90)], role: 'hook' },
+        { label: '吊钩4', path: 'models/clamp/hook/hook.gltf', pos: [88, 3, -15], rot: [degToRad(270), 0, degToRad(90)], role: 'hook' },
+        { label: '吊钩5', path: 'models/clamp/hook/hook.gltf', pos: [8, 4.5, 1], rot: [degToRad(270), 0, degToRad(270)], role: 'hook' },
+        { label: '吊钩6', path: 'models/clamp/hook/hook.gltf', pos: [28, 6.5, -3], rot: [degToRad(270), 0, degToRad(270)], role: 'hook' },
+        { label: '吊钩7', path: 'models/clamp/hook/hook.gltf', pos: [58, 5, -7.5], rot: [degToRad(270), 0, degToRad(270)], role: 'hook' },
+        { label: '吊钩8', path: 'models/clamp/hook/hook.gltf', pos: [88, 3, -13], rot: [degToRad(270), 0, degToRad(270)], role: 'hook' }
+    ],
+    saddlePlaceholder: {
+        enabled: true,                 // 离线无后端数据时生成占位鞍座；连上后端后由库位重建
+        path: 'models/saddle/saddle/saddle.gltf',
+        zs: [221.91, 225.01, 228.01, 230.86, 233.71],
+        baseX: [19.7, 20.7, 19.7, 20.7, 19.7],
+        groups: 161,                   // 每组 5 座
+        gap: 2.95                      // 组间距（米）
+    },
+    group: {
+        count: 4,                      // 行车台数（连上后端后按真实行车数自动扩展）
+        name: function(seq) { return '运输组' + seq; },
+        // 组内成员标签规则：大车 seq / 小车 seq / 夹钳 seq / 吊钩 seq & seq+4（本项目 8 钩两两一组）
+        members: function(seq) { return ['大型车辆' + seq, '小型车辆' + seq, '夹钳上' + seq, '吊钩' + seq, '吊钩' + (seq + 4)]; }
+    },
+    anchors: {
+        // 静态锚点模型按后端库位定位（网页怎么摆、3D 就怎么摆）：
+        //   每条规则：categories 匹配后端库位类别，后端有坐标就严格照坐标定位；
+        //   modelLabels 优先复用现有模型，数量不足时按 spawnTemplate 克隆补齐（模型数量可动态增减）；
+        //   后端无该类库位或库位无坐标时规则不生效，模型保持在配置里的原始写死位置（兜底，写死只是示例）
+        //   overflow: 'extend' 时模型多于后端库位，多余的顺延到该类库位行末尾（间距=库位平均间距），与后端库位对齐成一行
+        //   anchorEnd: 'A'|'B' 该规则模型参考的 orbit 端头（A=左端/跨宽下沿默认，B=右端/跨宽上沿，如料口）
+        //   y: <米> 可选，覆盖库位 zStart 折算的 3D 高度（如料口 y: 0 全部贴地）
+        //   units    机组：不参与锚定，按 staticModels 里的写死位置摆放（见上）
+        //   ports    料口 → 上料口/下料口/双料口 库位（材料进出交接点），复用交叉鞍座、超出克隆，参考右端头 B
+        //   vehicles 车辆 → 车辆 库位（装卸车/过跨台车上的库位）
+        ports: {
+            categories: ['上料口', '下料口', '双料口'],
+            groupByCode: false,          // 每库位一模型
+            modelLabels: ['交叉鞍座1', '交叉鞍座2', '交叉鞍座3'],
+            spawnTemplate: '交叉鞍座1',
+            partPrefix: '料口',
+            anchorEnd: 'B',              // 料口在跨宽上沿侧（yStart≈yEnd），参考右端头 B
+            y: 0                         // 料口标记 y 全部贴地（默认 zStart/1000=2.22 → 改为 0）
+        },
+        vehicles: {
+            categories: ['车辆'],
+            groupByCode: false,          // 每库位一模型
+            modelLabels: ['转运台车', 'RGV小托车', 'RGV大托车', 'RGV-2型', 'RGV-4型', '卡车'],
+            spawnTemplate: 'RGV小托车',
+            partPrefix: '车辆'
+        }
+    },
+    physics: {
+        centerZ: 227.8,                // 跨宽中心（库位 y 中心），z3d = ymm/1000 - centerZ
+        hoistK: 1.0,                   // 起升 z(mm) → 3D y(m)：5000mm → 5m
+        placeY: 1.75,                  // 钢卷驻留中心高度（世界 y）= 鞍座顶 0.8 + 卷半径 0.95
+        grabHookCenter: 1.0,           // 吊钩可见中心 = 钢卷可见中心 + 1.0m（吊钩托住卷上缘）
+        grabClampAboveHook: 0.4,       // 夹钳可见中心 = 吊钩可见中心 + 0.4m
+        zMin: -6,                      // 小车活动 z 下限（鞍座区；poll 后用库位数据覆盖）
+        zMax: 6                        // 小车活动 z 上限
+    },
+    twin: {
+        pollMs: 400,                   // 数据刷新间隔（毫秒）：越短动作过程越连贯（抓取/放置升降开合可见）
+        api: {
+            cranes: '/api/v1/wms/crane/list_crane_statuses',
+            locations: '/api/v1/wms/location/list_locations',
+            bays: '/api/v1/wms/bay/list_bays'
+        },
+        // 行车号 → 3D 总成组名：默认按 '跨-序号' 解析（'1-3' → 运输组3）
+        assemblyName: function(craneCode, index) {
+            const seq = parseInt(String(craneCode).split('-').pop());
+            return '运输组' + (seq || (index + 1));
+        },
+        coilName: function(seq) { return '钢卷' + seq; },   // 钢卷零件名
+        clampName: function(seq) { return '夹钳上' + seq; }, // 夹钳零件名
+        sourceCoilLabel: '钢卷'                              // 克隆钢卷用的源模型标签
+    }
+};
+
+// ---------- 占位鞍座（离线用；连上后端后由库位重建） ----------
+function genSaddles() {
+    const cfg = WMS_SCENE_CONFIG.saddlePlaceholder;
+    if (!cfg || !cfg.enabled) return [];
+    const coords = [];
+    for (let g = 0; g < cfg.groups; g++) {
+        const off = g * cfg.gap;
+        for (let i = 0; i < cfg.zs.length; i++) {
+            coords.push([cfg.baseX[i] + off, 0, cfg.zs[i]]);
+        }
+    }
+    return coords;
+}
+const raw = genSaddles();
+let sumZ = 0;
+raw.forEach(c => sumZ += c[2]);
+const avgZ = raw.length ? sumZ / raw.length : 0;
+const saddleDefs = raw.map((c, i) => ({
+    label: '鞍座' + (i + 1),
+    path: WMS_SCENE_CONFIG.saddlePlaceholder.path,
+    pos: [c[0], c[1], c[2] - avgZ],
+    rot: [0, 0, 0]
+}));
+
+// ---------- 固定模型（静态装饰 + 钢卷源 + 占位鞍座） ----------
+const FIXED_MODELS = WMS_SCENE_CONFIG.staticModels.map(function(m) {
+    return { label: m.label, path: m.path, pos: m.pos.slice(), rot: m.rot.slice(), role: m.role || null };
+});
+saddleDefs.forEach(s => {
+    FIXED_MODELS.push({ label: s.label, path: s.path, pos: s.pos, rot: s.rot });
+});
+
+// ---------- 可调模型（行车组零件，侧栏可选择） ----------
+const adjustableDefs = WMS_SCENE_CONFIG.adjustableModels.map(function(m) {
+    return { label: m.label, path: m.path, pos: m.pos.slice(), rot: m.rot.slice(), role: m.role || null };
+});
+
+const totalCount = FIXED_MODELS.length + adjustableDefs.length;
+
+// ---------- DOM ----------
+const loadingEl = document.getElementById('loading');
+const loadProgress = document.getElementById('load-progress');
+const statusText = document.getElementById('status-text');
+const viewport = document.getElementById('viewport');
+const panel = document.getElementById('panel');
+const panelTitle = document.getElementById('panel-title');
+
+// ---------- Three.js ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0d1a); // 兜底背景色（环境盒子盖满视口后不可见）
+
+// ---- 环境盒子：把 desert.png 十字展开图「折叠」回立方体，做成跟随视点的立体环境 ----
+// 展开布局（每格 1024x1024，总 4096x3072=4x3 格）：
+//   [ ][顶][ ][ ]
+//   [左][后][右][前]   ← 十字交叉中心 = 中间行列1 = 后视图，正上是顶、正下是底
+//   [ ][底][ ][ ]
+// 6 个平面法线朝内（FrontSide），相机在盒内看即得立体沙漠环境；后视图(列1)放 -Z 侧垂直 XOZ 面，
+// 环绕顺序 左→后→右→前 映射 -X→-Z→+X→+Z。各面朝向已按「不镜像、天空朝上」逐一推导。
+const ENV_CELL = 1024;
+// 盒子边长（米）：放大 500 倍兜底——华丰库区 bay xEnd=493.7m（占位鞍座也到 ~493m），
+// 原 800m 盒（半长 400m）不够导致模型穿出 +X。800→400000 后半长 20 万米，
+// 相机 far 已同步放大到 400000 保证盒壁在裁剪距离内可见。
+const ENV_SIZE = 400000;
+const envSheet = document.createElement('canvas');
+envSheet.width = 4096;
+envSheet.height = 3072;
+const envCtx = envSheet.getContext('2d');
+function envCell(sx, sy) {
+    const c = document.createElement('canvas');
+    c.width = ENV_CELL; c.height = ENV_CELL;
+    c.getContext('2d').drawImage(envSheet, sx, sy, ENV_CELL, ENV_CELL, 0, 0, ENV_CELL, ENV_CELL);
+    return c;
+}
+function envFace(srcCanvas, rot, pos) {
+    const tex = new THREE.CanvasTexture(srcCanvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide, depthWrite: false, fog: false, toneMapped: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(ENV_SIZE, ENV_SIZE), mat);
+    m.rotation.set(rot[0], rot[1], rot[2]);
+    m.position.set(pos[0], pos[1], pos[2]);
+    m.renderOrder = -1;
+    m.frustumCulled = false;
+    scene.add(m);
+    return m;
+}
+const envImg = new Image();
+envImg.src = '/desert.png';
+envImg.onload = function () {
+    envCtx.drawImage(envImg, 0, 0);
+    const h = ENV_SIZE / 2;
+    envFace(envCell(0, ENV_CELL),            [0, Math.PI / 2, 0],     [-h, 0, 0]);      // 列0 左 → -X
+    envFace(envCell(ENV_CELL, ENV_CELL),     [0, 0, 0],                [0, 0, -h]);      // 列1 后 → -Z（垂直 XOZ）
+    envFace(envCell(2 * ENV_CELL, ENV_CELL), [0, -Math.PI / 2, 0],     [h, 0, 0]);       // 列2 右 → +X
+    envFace(envCell(3 * ENV_CELL, ENV_CELL), [0, Math.PI, 0],          [0, 0, h]);       // 列3 前 → +Z
+    envFace(envCell(ENV_CELL, 0),            [Math.PI / 2, 0, 0],      [0, h, 0]);       // 顶 → +Y
+    envFace(envCell(ENV_CELL, 2 * ENV_CELL), [-Math.PI / 2, 0, 0],     [0, -h, 0]);      // 底 → -Y
+};
+
+let center = new THREE.Vector3(0, 0, 0);
+const centerModels = FIXED_MODELS.slice(0, 12);
+centerModels.forEach(m => { center.x += m.pos[0]; center.y += m.pos[1]; center.z += m.pos[2]; });
+adjustableDefs.slice(0, 10).forEach(m => { center.x += m.pos[0]; center.y += m.pos[1]; center.z += m.pos[2]; });
+center.divideScalar(centerModels.length + 10);
+
+// far 放大到 400000：环境盒子边长已放大到 40 万米（半长 20 万），必须大于盒壁距离才能渲染出背景
+const camera = new THREE.PerspectiveCamera(40, viewport.clientWidth / viewport.clientHeight, 0.1, 400000);
+camera.position.set(center.x + 40, center.y + 30, center.z + 50);
+camera.lookAt(center);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+viewport.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.rotateSpeed = 0.5;
+controls.zoomSpeed = 0.5;
+controls.panSpeed = 0.5;
+controls.target.copy(center);
+controls.minDistance = 1;
+controls.maxDistance = 200;
+// 视角限制：只允许从 XOZ 水平面上方观察，不能翻到地面下方（极角上限 90°，即相机最低到 target 水平面）
+controls.minPolarAngle = 0;
+controls.maxPolarAngle = Math.PI / 2;
+controls.update();
+
+// 灯光
+scene.add(new THREE.AmbientLight(0x334466, 0.6));
+scene.add(new THREE.HemisphereLight(0x88ccff, 0x443322, 0.8));
+const mainLight = new THREE.DirectionalLight(0xffeedd, 2.5);
+mainLight.position.set(10, 20, 15);
+mainLight.castShadow = true;
+mainLight.shadow.mapSize.set(2048, 2048);
+mainLight.shadow.camera.near = 0.5;
+mainLight.shadow.camera.far = 100;
+mainLight.shadow.camera.left = -60;
+mainLight.shadow.camera.right = 60;
+mainLight.shadow.camera.top = 60;
+mainLight.shadow.camera.bottom = -60;
+scene.add(mainLight);
+const fillLight = new THREE.DirectionalLight(0x4488ff, 0.5);
+fillLight.position.set(-5, 5, -10);
+scene.add(fillLight);
+// 头顶灯（headlight，diffuse=白 1 1 1 / specular=0.5 0.5 0.5 较弱高光）：白光从正上方垂直照下，
+// 给行车/设备顶面提供高光，营造「头顶灯」照明氛围
+const headLight = new THREE.DirectionalLight(0xffffff, 1.4);
+headLight.position.set(center.x, 50, center.z);
+headLight.target.position.set(center.x, 0, center.z);
+scene.add(headLight);
+scene.add(headLight.target);
+
+// 地面：XOZ 平面改为灰色实心平面（替代原蓝色网格），覆盖模型范围并接收阴影
+const groundPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(1500, 500),
+    new THREE.MeshStandardMaterial({ color: 0x8a8a8a, roughness: 0.9, metalness: 0 })
+);
+groundPlane.rotation.x = -Math.PI / 2;
+groundPlane.position.set(0, -0.02, 0); // 微降 2cm，避免与模型底面共面 z-fighting
+groundPlane.receiveShadow = true;
+scene.add(groundPlane);
+
+// 坐标轴
+const axes = new THREE.AxesHelper(20);
+scene.add(axes);
+function makeLabel(text, color, pos) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = color;
+    ctx.font = 'Bold 40px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 32, 32);
+    const tex = new THREE.CanvasTexture(canvas);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+    sprite.position.copy(pos);
+    sprite.scale.set(2, 2, 1);
+    scene.add(sprite);
+    return sprite;
+}
+const labelX = makeLabel('X', '#ff4444', new THREE.Vector3(center.x + 20, 0.5, center.z));
+const labelY = makeLabel('Y', '#44ff44', new THREE.Vector3(center.x, 20, center.z));
+const labelZ = makeLabel('Z', '#4488ff', new THREE.Vector3(center.x, 0.5, center.z + 20));
+
+const originMarker = new THREE.Mesh(
+    new THREE.BoxGeometry(0.5, 0.5, 0.5),
+    new THREE.MeshStandardMaterial({ color: 0xffaa44, emissive: new THREE.Color(0xff6600), emissiveIntensity: 0.3 })
+);
+originMarker.position.set(0, 0, 0);
+scene.add(originMarker);
+
+// 坐标系统一收纳：坐标轴 + 原点方块 + 轴文字，供左栏按钮一键显隐（灰色地面平面为场景实体，不随坐标系隐藏）
+const coordGroup = new THREE.Group();
+coordGroup.add(axes, originMarker, labelX, labelY, labelZ);
+scene.add(coordGroup);
+let coordVisible = true;
+const btnToggleCoord = document.getElementById('btn-toggle-coord');
+if (btnToggleCoord) {
+    btnToggleCoord.addEventListener('click', function () {
+        coordVisible = !coordVisible;
+        coordGroup.visible = coordVisible;
+        btnToggleCoord.textContent = coordVisible ? '🕶️ 隐藏坐标系' : '👁️ 显示坐标系';
+    });
+}
+
+// ---------- 加载器 ----------
+const loader = new GLTFLoader();
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('/draco/');
+dracoLoader.setDecoderConfig({ type: 'js' });
+loader.setDRACOLoader(dracoLoader);
+
+// ---------- 状态 ----------
+const adjustableData = [];
+let selectedIndex = -1;
+let loadedCount = 0;
+
+// ===== 统一零件注册表（总成系统用） =====
+// partsNodes: [{ id, label, model, parentId(null=直接挂scene) }]
+// assemblies: Map<id, { id, name, group, parentId, childIds }>
+const partsNodes = [];
+const assemblies = new Map();
+let partSeq = 0;
+let assemSeq = 0;
+
+function registerPart(label, model) {
+    const node = {
+        id: 'part-' + (++partSeq),
+        label: label,
+        model: model,
+        parentId: null
+    };
+    partsNodes.push(node);
+    return node;
+}
+
+function findPartById(id) {
+    return partsNodes.find(function(p) { return p.id === id; }) || null;
+}
+function findPartByLabel(label) {
+    return partsNodes.find(function(p) { return p.label === label; }) || null;
+}
+function findAssemblyById(id) {
+    return assemblies.get(id) || null;
+}
+function findNodeByLabel(label) {
+    const p = partsNodes.find(function(n) { return n.label === label; });
+    if (p) return { kind: 'part', id: p.id, obj: p.model };
+    for (const a of assemblies.values()) {
+        if (a.name === label) return { kind: 'assembly', id: a.id, obj: a.group };
+    }
+    return null;
+}
+function updateStatus() {
+    statusText.textContent = loadedCount + '/' + totalCount + ' 已加载';
+    loadProgress.textContent = loadedCount + ' / ' + totalCount;
+}
+
+// ---------- 加载固定模型 ----------
+let fixedLoaded = 0;
+let fixedModels = []; // 保存固定模型引用 {label, model}，供联动动画用
+
+// 统一材质着色 + 阴影开关；colorHex 指定时强制统一着色（不限白色材质，如鞍座黄色）
+function styleModel(model, castShadow, colorHex) {
+    model.traverse(function(child) {
+        if (child.isMesh) {
+            child.castShadow = !!castShadow;
+            child.receiveShadow = !!castShadow;
+            if (child.material) {
+                const mats = Array.isArray(child.material) ? child.material : [child.material];
+                mats.forEach(function(m) {
+                    if (colorHex) {
+                        // 强制着色（如鞍座黄）：铸铁高金属材质颜色由反射主导，
+                        // 需降金属/提粗糙让漫反射黄色显现；去掉法线贴图避免异常色斑
+                        if (m.color) m.color.setHex(colorHex);
+                        if (m.metalness !== undefined) m.metalness = 0;
+                        if (m.roughness !== undefined) m.roughness = 1;
+                        if (m.normalMap) m.normalMap = null;
+                    } else {
+                        if (m.color && m.color.getHex() === 0xffffff) m.color.setHex(0x4facfe);
+                        // 非强制着色维持蓝色系自发光
+                        if (m.emissive) { m.emissive.setHex(0x1a2a4a); m.emissiveIntensity = 0.1; }
+                    }
+                });
+            }
+        }
+    });
+}
+function placeModel(model, item, castShadow, colorHex) {
+    model.position.set(item.pos[0], item.pos[1], item.pos[2]);
+    model.rotation.set(item.rot[0], item.rot[1], item.rot[2]);
+    styleModel(model, castShadow, colorHex);
+    scene.add(model);
+}
+
+// 非鞍座模型正常加载；鞍座收集到 pending，等模板加载后统一 clone
+const saddlePending = [];
+let saddleTemplate = null;
+FIXED_MODELS.forEach(function(item) {
+    const isSaddle = item.path.indexOf('/saddle/saddle/saddle.gltf') >= 0;
+    if (isSaddle) { saddlePending.push(item); return; }
+    loader.load(item.path, function(gltf) {
+        const model = gltf.scene;
+        placeModel(model, item, true);
+        // 源钢卷只做克隆模板，不直接显示（避免悬浮在场景中）；各克隆点显式设 visible=true
+        if (item.label === WMS_SCENE_CONFIG.twin.sourceCoilLabel) model.visible = false;
+        fixedModels.push({ label: item.label, model: model });
+        registerPart(item.label, model);
+        loadedCount++; fixedLoaded++; updateStatus();
+    }, undefined, function(err) {
+        console.warn('固定 ' + item.label + ' 失败', err);
+        loadedCount++; fixedLoaded++; updateStatus();
+    });
+});
+
+// 鞍座：只加载 1 次模板，其余 clone（共享几何，加载快且稳定）
+function finishSaddles() {
+    const cnt = saddlePending.length;
+    saddlePending.forEach(function(item) {
+        const model = saddleTemplate.clone();
+        placeModel(model, item, false, 0xffcc00); // 鞍座无阴影，统一黄色
+        fixedModels.push({ label: item.label, model: model });
+        loadedCount++; fixedLoaded++; updateStatus();
+    });
+    saddlePending.length = 0;
+    console.log('📦 鞍座加载完成：1 次加载 + ' + cnt + ' 个 clone');
+}
+loader.load('models/saddle/saddle/saddle.gltf', function(gltf) {
+    saddleTemplate = gltf.scene;
+    finishSaddles();
+}, undefined, function(err) {
+    console.warn('鞍座模板加载失败，跳过 805 个鞍座', err);
+    saddlePending.forEach(function(item) { loadedCount++; fixedLoaded++; updateStatus(); });
+    saddlePending.length = 0;
+});
+
+// ---------- 加载可调模型 ----------
+function loadAll() {
+    adjustableDefs.forEach(function(item, index) {
+        let attempts = 0;
+        function doLoad() {
+            loader.load(item.path, function(gltf) {
+                const model = gltf.scene;
+                model.position.set(item.pos[0], item.pos[1], item.pos[2]);
+                model.rotation.set(item.rot[0], item.rot[1], item.rot[2]);
+                model.traverse(function(child) {
+                    if (child.isMesh) {
+                        child.castShadow = true;
+                        child.receiveShadow = true;
+                        if (child.material) {
+                            const mats = Array.isArray(child.material) ? child.material : [child.material];
+                            mats.forEach(function(m) {
+                                if (m.color && m.color.getHex() === 0xffffff) m.color.setHex(0x4facfe);
+                                if (m.emissive) { m.emissive.setHex(0x1a2a4a); m.emissiveIntensity = 0.1; }
+                            });
+                        }
+                    }
+                });
+                scene.add(model);
+                adjustableData.push({ index: index, label: item.label, model: model });
+                registerPart(item.label, model);
+                loadedCount++;
+                updateStatus();
+                if (index === 0) {
+                    loadingEl.classList.add('hide');
+                }
+                if (index % 50 === 0) console.log('可调模型已加载 ' + (index+1) + '/' + adjustableDefs.length);
+            }, undefined, function(err) {
+                attempts++;
+                if (attempts < 3) {
+                    setTimeout(doLoad, 400); // 失败重试，提高稳定性
+                } else {
+                    console.error('❌ ' + item.label + ' 加载失败(重试3次)', err);
+                    loadedCount++;
+                    updateStatus();
+                }
+            });
+        }
+        doLoad();
+    });
+}
+loadAll();
+
+// 超时保护
+setTimeout(function() {
+    if (!loadingEl.classList.contains('hide')) {
+        loadingEl.classList.add('hide');
+        console.warn('⚠️ 加载超时，强制显示场景');
+    }
+}, 15000);
+
+// ---------- 选择与聚焦 ----------
+function selectModel(index) {
+    const data = adjustableData.find(function(d) { return d.index === index; });
+    if (!data) return;
+    selectedIndex = index;
+
+    const model = data.model;
+    const box = new THREE.Box3().setFromObject(model);
+    const ctr = new THREE.Vector3();
+    box.getCenter(ctr);
+
+    const curTarget = controls.target.clone();
+    const offset = camera.position.clone().sub(curTarget);
+    const dist = offset.length();
+    const dir = offset.clone().normalize();
+    controls.target.copy(ctr);
+    camera.position.copy(ctr.clone().add(dir.multiplyScalar(dist)));
+    controls.update();
+
+    panel.classList.add('visible');
+    panelTitle.textContent = data.label;
+
+    const ids = ['x', 'y', 'z', 'rx', 'ry', 'rz'];
+    const pos = model.position;
+    const rot = model.rotation;
+    function radToDeg(v) { return ((v % (2 * Math.PI)) * 180 / Math.PI + 360) % 360; }
+    const vals = [pos.x, pos.y, pos.z, radToDeg(rot.x), radToDeg(rot.y), radToDeg(rot.z)];
+
+    ids.forEach(function(id, i) {
+        const sl = document.getElementById('sl-' + id);
+        const inp = document.getElementById('num-' + id);
+        const span = document.getElementById('val-' + id);
+        sl.value = vals[i];
+        inp.value = vals[i];
+        span.textContent = (id === 'x' || id === 'y' || id === 'z') ? vals[i].toFixed(1) : vals[i].toFixed(1) + '°';
+        sl.disabled = false;
+        inp.disabled = false;
+    });
+
+    const slX = document.getElementById('sl-x');
+    const slY = document.getElementById('sl-y');
+    const slZ = document.getElementById('sl-z');
+    const slRx = document.getElementById('sl-rx');
+    const slRy = document.getElementById('sl-ry');
+    const slRz = document.getElementById('sl-rz');
+    const numX = document.getElementById('num-x');
+    const numY = document.getElementById('num-y');
+    const numZ = document.getElementById('num-z');
+    const numRx = document.getElementById('num-rx');
+    const numRy = document.getElementById('num-ry');
+    const numRz = document.getElementById('num-rz');
+    const valX = document.getElementById('val-x');
+    const valY = document.getElementById('val-y');
+    const valZ = document.getElementById('val-z');
+    const valRx = document.getElementById('val-rx');
+    const valRy = document.getElementById('val-ry');
+    const valRz = document.getElementById('val-rz');
+
+    function update() {
+        const x = parseFloat(slX.value), y = parseFloat(slY.value), z = parseFloat(slZ.value);
+        const rx = parseFloat(slRx.value) * Math.PI / 180, ry = parseFloat(slRy.value) * Math.PI / 180, rz = parseFloat(slRz.value) * Math.PI / 180;
+        model.position.set(x, y, z);
+        model.rotation.set(rx, ry, rz);
+        valX.textContent = x.toFixed(1);
+        valY.textContent = y.toFixed(1);
+        valZ.textContent = z.toFixed(1);
+        valRx.textContent = parseFloat(slRx.value).toFixed(1) + '°';
+        valRy.textContent = parseFloat(slRy.value).toFixed(1) + '°';
+        valRz.textContent = parseFloat(slRz.value).toFixed(1) + '°';
+        numX.value = x;
+        numY.value = y;
+        numZ.value = z;
+        numRx.value = slRx.value;
+        numRy.value = slRy.value;
+        numRz.value = slRz.value;
+    }
+
+    slX.oninput = update;
+    slY.oninput = update;
+    slZ.oninput = update;
+    slRx.oninput = update;
+    slRy.oninput = update;
+    slRz.oninput = update;
+
+    function link(sl, num, span, isAngle) {
+        num.oninput = function() {
+            let v = parseFloat(num.value);
+            if (isNaN(v)) return;
+            const min = parseFloat(sl.min), max = parseFloat(sl.max);
+            v = Math.min(max, Math.max(min, v));
+            sl.value = v;
+            span.textContent = isAngle ? v.toFixed(1) + '°' : v.toFixed(1);
+            update();
+        };
+    }
+    link(slX, numX, valX, false);
+    link(slY, numY, valY, false);
+    link(slZ, numZ, valZ, false);
+    link(slRx, numRx, valRx, true);
+    link(slRy, numRy, valRy, true);
+    link(slRz, numRz, valRz, true);
+    update();
+}
+
+// ---------- 窗口自适应 ----------
+function onResize() {
+    const w = viewport.clientWidth, h = viewport.clientHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+}
+window.addEventListener('resize', onResize);
+new ResizeObserver(onResize).observe(viewport);
+
+// ============================================================
+// 总成系统：勾选多选零件 → 组合成父级总成（Group）
+// 父总成平移/旋转带动子件；可解绑/拆分/重组
+// 总成坐标只由 driveTwin（实时 monitor 数据）驱动，无写死演示运动
+// ============================================================
+
+// 把一个节点（零件或子总成）从当前父节点摘下，挂到目标父节点，保持世界坐标
+function reparent(obj, newParent) {
+    obj.updateMatrixWorld();
+    // 记录模型"可见中心相对 position"的 Y 偏移（部分模型 gltf 内部节点带位移矩阵，
+    // 导致 position.y ≠ 可见中心 y，驱动夹钳/吊钩对齐时需减去此偏移）
+    if (obj._yCenter === undefined) {
+        const box = new THREE.Box3().setFromObject(obj);
+        // 存"可见中心相对 position 的 Y 偏移"，而非 box 中心的绝对 Y：
+        // driveTwin 用 group.y + position.y + _yCenter 反推目标可见中心，差值必须是偏移量
+        const wp = new THREE.Vector3();
+        obj.getWorldPosition(wp);
+        obj._yCenter = box.isEmpty() ? 0 : (box.min.y + box.max.y) / 2 - wp.y;
+    }
+    const worldPos = new THREE.Vector3();
+    const worldQuat = new THREE.Quaternion();
+    obj.getWorldPosition(worldPos);
+    obj.getWorldQuaternion(worldQuat);
+    // 从旧父节点移除
+    if (obj.parent) obj.parent.remove(obj);
+    // 挂到新父节点，换算本地坐标
+    newParent.add(obj);
+    const parentInverse = new THREE.Matrix4();
+    newParent.updateMatrixWorld();
+    parentInverse.copy(newParent.matrixWorld).invert();
+    obj.position.copy(worldPos).applyMatrix4(parentInverse);
+    obj.quaternion.copy(worldQuat);
+    obj.rotation.setFromQuaternion(obj.quaternion);
+}
+
+// 创建一个总成：ids = 零件 id 数组（必须是未组装的零件）
+// silent=true 时不跳相机（setupPresetSimulation 建运输组用）
+function createAssembly(ids, name, silent) {
+    if (!ids || ids.length < 2) return null;
+    // 只允许未组装的零件
+    const members = [];
+    for (var i = 0; i < ids.length; i++) {
+        const p = findPartById(ids[i]);
+        if (!p || p.parentId !== null) { console.warn('零件不存在或已属于总成', ids[i]); return null; }
+        members.push(p);
+    }
+    const group = new THREE.Group();
+    // 组定位于第一个成员的世界位置；只取位置，不继承旋转（各零件保持自身 rx/ry/rz）
+    const anchor = members[0].model;
+    group.position.copy(anchor.position);
+    group.updateMatrixWorld();
+    scene.add(group);
+
+    const assemId = 'assem-' + (++assemSeq);
+    const assem = {
+        id: assemId,
+        name: name || ('总成' + assemSeq),
+        group: group,
+        parentId: null,
+        childIds: []
+    };
+    assemblies.set(assemId, assem);
+
+    // 成员从 scene 摘下挂入组，记录 parentId
+    members.forEach(function(p) {
+        reparent(p.model, group);
+        p.parentId = assemId;
+        assem.childIds.push(p.id);
+    });
+
+    refreshAssemblyList();
+    if (!silent) selectAssembly(assemId);
+    return assem;
+}
+
+// 解绑总成：成员恢复到父节点（scene 或上层总成），销毁组
+function unbindAssembly(id) {
+    const assem = assemblies.get(id);
+    if (!assem) return;
+    // 父容器：scene 或上层总成 group
+    const parentObj = (assem.parentId && assemblies.get(assem.parentId)) ? assemblies.get(assem.parentId).group : scene;
+
+    // 子零件摘出恢复到父容器
+    assem.childIds.forEach(function(cid) {
+        const p = findPartById(cid);
+        if (p) { reparent(p.model, parentObj); p.parentId = assem.parentId; }
+    });
+    // 从父容器移除组
+    if (assem.group.parent) assem.group.parent.remove(assem.group);
+    assemblies.delete(id);
+    if (selectedAssemId === id) selectedAssemId = null;
+    refreshAssemblyList();
+}
+
+// ===== UI：总成列表 =====
+const assemblyListEl = document.getElementById('assembly-list');
+
+// 总成列表（含层级缩进）
+function refreshAssemblyList() {
+    assemblyListEl.innerHTML = '';
+    function render(a, depth) {
+        const row = document.createElement('div');
+        row.className = 'a-item' + (selectedAssemId === a.id ? ' active' : '');
+        row.style.paddingLeft = (12 + depth * 16) + 'px';
+        var tag = '<span class="tag">静止</span>';
+        if (TWIN.connected) tag = '<span class="tag">📡 实时</span>';
+        row.innerHTML = '<span class="aname">' + a.name + '</span>' + tag;
+        row.addEventListener('click', function() { selectAssembly(a.id); });
+        assemblyListEl.appendChild(row);
+        // 子总成递归
+        a.childIds.forEach(function(cid) {
+            const sub = findPartById(cid);
+            if (!sub) return;
+            const subAssem = assemblies.get(cid);
+            if (subAssem) render(subAssem, depth + 1);
+        });
+    }
+    assemblies.forEach(function(a) { if (a.parentId === null) render(a, 0); });
+}
+
+// ===== 选中总成（聚焦相机） =====
+let selectedAssemId = null;
+
+function selectAssembly(id) {
+    selectedAssemId = id;
+    const a = assemblies.get(id);
+    refreshAssemblyList();
+    if (!a) return;
+    focusCamera(a.group);
+}
+
+function focusCamera(obj) {
+    if (!obj) return;
+    const box = new THREE.Box3().setFromObject(obj);
+    const ctr = new THREE.Vector3();
+    box.getCenter(ctr);
+    const cur = controls.target.clone();
+    const offset = camera.position.clone().sub(cur);
+    const dist = offset.length();
+    const dir = offset.clone().normalize();
+    controls.target.copy(ctr);
+    camera.position.copy(ctr.clone().add(dir.multiplyScalar(dist)));
+    controls.update();
+}
+
+// ===== 运输组构建：由配置动态生成（行车台数 = 配置 count） =====
+// 总成坐标只由 driveTwin 实时数据驱动；新增行车无需手写组
+function buildGroups(count) {
+    const g = WMS_SCENE_CONFIG.group;
+    const n = count || g.count;
+    const list = [];
+    for (let seq = 1; seq <= n; seq++) list.push({ seq: seq, name: g.name(seq), members: g.members(seq) });
+    return list;
+}
+let currentGroups = [];
+// 生成当前运输组列表（在总成创建前调用）：行车组数 = 配置 group.count（需在 adjustableModels 里配齐对应模型）
+// 后端行车数多于建模组数时，多余行车由 driveTwin 的 findAssemblyByName 找不到组而优雅跳过
+function syncGroupCount() {
+    currentGroups = buildGroups(WMS_SCENE_CONFIG.group.count);
+    return currentGroups;
+}
+let presetDone = false;
+
+// 初始占位：立即在左侧分条显示运输组（总成创建完成后由 refreshAssemblyList 替换）
+(function initPlaceholderList() {
+    if (typeof assemblyListEl === 'undefined' || !assemblyListEl) return;
+    assemblyListEl.innerHTML = '';
+    buildGroups().forEach(function(g) {
+        const row = document.createElement('div');
+        row.className = 'a-item';
+        row.innerHTML = '<span class="aname">' + g.name + '</span><span class="tag">⏳ 加载中</span>';
+        assemblyListEl.appendChild(row);
+    });
+})();
+
+
+let presetAttempts = 0;
+function setupPresetSimulation() {
+    if (presetDone) return;
+    syncGroupCount();
+    // 等所有关键零件加载完成（最多尝试 300 帧约 5 秒，防止加载失败导致永久等待）
+    let allReady = true;
+    currentGroups.forEach(function(g) {
+        g.members.forEach(function(label) {
+            if (!findPartByLabel(label)) allReady = false;
+        });
+    });
+    presetAttempts++;
+    if (!allReady && presetAttempts < 300) return;
+
+    // 每个运输组建立总成（成员按配置 members 标签匹配；缺失零件自动跳过）
+    // 总成坐标只由 driveTwin 实时数据驱动：有指令的车在动，空闲车坐标不变自然静止
+    currentGroups.forEach(function(g) {
+        const ids = [];
+        g.members.forEach(function(label) {
+            const p = findPartByLabel(label);
+            if (p) ids.push(p.id);
+        });
+        if (ids.length < 2) return;
+        const a = createAssembly(ids, g.name, true);
+        if (!a) return;
+        createGroupLabel(a, '行车组' + g.seq); // 初始占位文字，连上后端后由 driveTwin 更新为真实行车号
+    });
+    presetDone = true;
+    refreshAssemblyList();
+    console.log('🚛 运输组已建立：' + currentGroups.length + ' 组（实时由 driveTwin 联动驱动）');
+}
+
+// ---------- 行车号悬浮标签 ----------
+// 用 Canvas 文字 + THREE.Sprite：Sprite 始终面向相机，绕场景 360° 旋转都能看到行车号（如「1-1」）
+// 标签挂在总成组上、位于运输组上方，随行车一起沿 X 移动；连上后端后由 driveTwin 更新为真实行车号
+function createGroupLabel(a, text) {
+    if (!a || !a.group || a._label) return;
+    const canvas = document.createElement('canvas');
+    const W = 512, H = 200;
+    canvas.width = W;
+    canvas.height = H;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: new THREE.CanvasTexture(canvas),
+        transparent: true,
+        depthTest: false,   // 不参与深度遮挡：任何视角标签都清晰可见
+        depthWrite: false
+    }));
+    sprite.renderOrder = 999;
+    sprite.position.set(0, 6.0, 0); // 组原点 y≈11（大车），标签浮到轨道顶附近（世界 y≈17）
+    sprite.scale.set(8, 3.2, 1);
+    a.group.add(sprite);
+    a._label = { sprite: sprite, canvas: canvas, ctx: canvas.getContext('2d'), W: W, H: H };
+    updateGroupLabel(a, text);
+}
+
+// 重绘标签文字（圆角深底 + 亮蓝描边 + 白字）
+function updateGroupLabel(a, text) {
+    const L = a._label;
+    if (!L) return;
+    const ctx = L.ctx, W = L.W, H = L.H;
+    ctx.clearRect(0, 0, W, H);
+    const r = H * 0.18;
+    ctx.beginPath();
+    ctx.moveTo(r, 6);
+    ctx.arcTo(W - 6, 6, W - 6, H - 6, r);
+    ctx.arcTo(W - 6, H - 6, 6, H - 6, r);
+    ctx.arcTo(6, H - 6, 6, 6, r);
+    ctx.arcTo(6, 6, W - 6, 6, r);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, 'rgba(15, 23, 42, 0.88)');
+    grad.addColorStop(1, 'rgba(30, 58, 138, 0.88)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(79, 172, 254, 0.95)';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold ' + Math.round(H * 0.42) + 'px "Microsoft YaHei", "PingFang SC", "Helvetica Neue", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, W / 2, H / 2 + 2);
+    L.sprite.material.map.needsUpdate = true;
+}
+
+// ============================================================
+// 数字孪生：实时读取 WMS monitor 数据，驱动 3D 场景
+//   list_crane_statuses → 行车 x/y/z/opening/loaded（1.5s 轮询）
+//   位置瞬时跳变：monitor 怎么动，3D 就怎么动
+//   坐标映射（毫米 → 米）：crane.x→大车X · crane.y→小车Z · crane.z→夹钳/吊钩高度
+// ============================================================
+const TWIN = {
+    enabled: true,
+    pollMs: WMS_SCENE_CONFIG.twin.pollMs,
+    connected: false,
+    cranes: [],
+    locations: [],
+    bays: [],
+    lastUpdate: 0,
+    error: null,
+    _prevPos: {},   // craneCode -> 上一轮位置（毫米），用于「移动中」判定
+    _animData: {},  // craneCode -> 本轮插值动画 {fromX,fromY,fromZ,toX,toY,toZ,t0}，让行车平滑连续移动
+    centerZ: WMS_SCENE_CONFIG.physics.centerZ, // 跨宽中心（库位 y 中心），z3d = ymm/1000 - centerZ
+    hoistK: WMS_SCENE_CONFIG.physics.hoistK,   // 起升 z(mm) → 3D y(m)：5000mm → 5m
+    placeY: WMS_SCENE_CONFIG.physics.placeY,   // 钢卷驻留中心高度（世界 y）= 鞍座顶 0.8 + 卷半径 0.95
+    grabHookCenter: WMS_SCENE_CONFIG.physics.grabHookCenter, // 吊钩可见中心 = 钢卷可见中心 + 1.0m
+    grabClampAboveHook: WMS_SCENE_CONFIG.physics.grabClampAboveHook, // 夹钳可见中心 = 吊钩可见中心 + 0.4m
+    // 注：placeY/grabHookCenter/grabClampAboveHook 均指模型"可见中心"；
+    // driveTwin 实际设 position 时会减去模型内部位移 _yCenter（reparent 时测得）
+    zMin: WMS_SCENE_CONFIG.physics.zMin,       // 小车活动 z 下限（鞍座区），从库位数据覆盖
+    zMax: WMS_SCENE_CONFIG.physics.zMax,       // 小车活动 z 上限
+    timer: null,
+    _camAdjusted: false,
+    start: function() {
+        this.adjustCameraToBay();   // 先用默认库区中心取景，bays 到达后再精确
+        this.poll();
+        this.timer = setInterval(function() { TWIN.poll(); }, this.pollMs);
+        console.log('🛰️ 数字孪生轮询已启动，每 ' + this.pollMs + 'ms 刷新');
+    },
+    adjustCameraToBay: function() {
+        let cx = 256, cz = 0; // 默认：华丰库区中心 x≈256m
+        if (this.bays.length) {
+            const b = this.bays[0];
+            cx = ((b.xStart ?? 0) + (b.xEnd ?? 0)) / 2000;
+            cz = ((b.yStart ?? 0) + (b.yEnd ?? 0)) / 2000 - this.centerZ;
+        }
+        controls.target.set(cx, 10, cz);
+        camera.position.set(cx + 150, 90, cz + 150);
+        controls.maxDistance = 800;
+        controls.update();
+        this._camAdjusted = true;
+    },
+    post: async function(path, body) {
+        const res = await fetch(path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',   // 携带登录 cookie（与前端 axios withCredentials 一致）
+            body: JSON.stringify(body || {})
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+    },
+    poll: async function() {
+        try {
+            const api = WMS_SCENE_CONFIG.twin.api;
+            const [cranes, locations, bays] = await Promise.all([
+                TWIN.post(api.cranes, {}),
+                TWIN.post(api.locations, {}),
+                TWIN.post(api.bays, {})
+            ]);
+            TWIN.cranes = cranes || [];
+            // 移动判定 + 插值动画锚点：本轮相对上一轮位置差 > moveEps（毫米）视为「正在移动」；
+            // 同时为每部行车记录插值动画 from（上一轮位置）→ to（本轮位置），
+            // driveTwin 每帧按时间比例插值，让大车/小车/吊钩/钢卷移动连续平滑（不再一格一跳）
+            {
+                const moveEps = 40; // 位置变化超过 40mm 视为移动（忽略 PLC 噪声）
+                const prev = TWIN._prevPos || {};
+                const now = performance.now();
+                const anim = {};
+                TWIN.cranes.forEach(function(c) {
+                    const p = prev[c.craneCode];
+                    c._moving = !!(p && (Math.abs(c.x - p.x) >= moveEps || Math.abs(c.y - p.y) >= moveEps || Math.abs(c.z - p.z) >= moveEps));
+                    anim[c.craneCode] = {
+                        fx: p ? p.x : c.x,
+                        fy: p ? p.y : c.y,
+                        fz: p ? p.z : c.z,
+                        tx: c.x, ty: c.y, tz: c.z,
+                        t0: now
+                    };
+                });
+                TWIN._animData = anim;
+            }
+            TWIN._prevPos = {};
+            TWIN.cranes.forEach(function(c) {
+                TWIN._prevPos[c.craneCode] = { x: c.x, y: c.y, z: c.z };
+            });
+            TWIN.locations = (locations || []).filter(function(l) { return l.category !== '行车'; });
+            TWIN.bays = bays || [];
+            if (TWIN.bays.length) {
+                const b = TWIN.bays[0];
+                if (b.yStart != null && b.yEnd != null) TWIN.centerZ = (b.yStart + b.yEnd) / 2000;
+                if (!TWIN._camAdjusted) TWIN.adjustCameraToBay();
+            }
+            // 鞍座活动范围：库内库位（category=库内）的 z 范围，作为小车活动边界
+            {
+                const saddles = TWIN.locations.filter(function(l) { return l.category === '库内' && l.yStart != null; });
+                if (saddles.length) {
+                    let zmin = Infinity, zmax = -Infinity;
+                    saddles.forEach(function(l) {
+                        const z = l.yStart / 1000 - TWIN.centerZ;
+                        if (z < zmin) zmin = z;
+                        if (z > zmax) zmax = z;
+                    });
+                    TWIN.zMin = Math.round((zmin - 0.5) * 10) / 10;
+                    TWIN.zMax = Math.round((zmax + 0.5) * 10) / 10;
+                    console.log('🛰️ 鞍座 z 活动范围：[' + TWIN.zMin + ', ' + TWIN.zMax + ']（' + saddles.length + ' 个库位）');
+                }
+            }
+            repositionOrbitFromBay();                      // Phase3：orbit 从跨尺寸生成
+            rebuildSaddlesFromLocations(TWIN.locations);   // Phase3：鞍座从库位生成
+            repositionAnchoredFromLocations(TWIN.locations); // Phase3：机组/车辆静态锚点从库位定位
+            if (!TWIN.connected) {
+                TWIN.connected = true;
+                refreshAssemblyList(); // 左侧列表标签切到「实时」
+                console.log('🛰️ 数字孪生已连接：' + TWIN.cranes.length + ' 部行车');
+            }
+            TWIN.lastUpdate = Date.now();
+            TWIN.error = null;
+        } catch (e) {
+            TWIN.error = String((e && e.message) || e);
+            if (TWIN.connected) console.warn('🛰️ 数字孪生轮询失败：', TWIN.error);
+        }
+        renderTwinPanel();
+    },
+    to3D: function(c) {
+        return { x: c.x / 1000, z: c.y / 1000 - TWIN.centerZ, hoist: c.z / 1000 * TWIN.hoistK };
+    },
+    // 返回某部行车在「当前时刻」的插值位置（毫米）：在上一轮 → 本轮之间按时间线性插值。
+    // 让 driveTwin 每帧取到的坐标连续变化，大车/小车/吊钩/钢卷平滑移动而非 400ms 一跳。
+    // 首次（无上一轮数据）或已达本轮目标时返回原始值。
+    interpCrane: function(c) {
+        const a = TWIN._animData[c.craneCode];
+        if (!a || a.tx === a.fx && a.ty === a.fy && a.tz === a.fz) return c; // 无动画需求：返回原值
+        const t = Math.min(1, (performance.now() - a.t0) / TWIN.pollMs);
+        if (t >= 1) return c; // 已到达本轮目标
+        return {
+            craneCode: c.craneCode,
+            x: a.fx + (a.tx - a.fx) * t,
+            y: a.fy + (a.ty - a.fy) * t,
+            z: a.fz + (a.tz - a.fz) * t
+        };
+    }
+};
+
+// ===== Phase 3：相对静态元素从真实数据生成（通用化） =====
+
+// 鞍座从库位生成：TWIN.locations 中 category='库内' 的库位 → 3D 鞍座
+// 坐标映射（毫米→米）：x=xStart/1000 · z=yStart/1000-centerZ · y=zStart/1000
+function rebuildSaddlesFromLocations(locations) {
+    if (!saddleTemplate) return; // 模板未就绪
+    const inner = locations.filter(function(l) {
+        return l.category === '库内' && l.xStart != null && l.yStart != null;
+    });
+    if (!inner.length) return; // 无库内库位（模拟未连接时保留占位鞍座）
+    const desired = inner.map(function(l) {
+        return { x: l.xStart / 1000, z: l.yStart / 1000 - TWIN.centerZ, y: (l.zStart || 0) / 1000 };
+    });
+    // 指纹比对：库位未变就不重建；运行中库区数据变化会自动跟随（不再是一次性锁）
+    const key = desired.length + '|' + desired.map(function(p) { return p.x.toFixed(2) + ',' + p.z.toFixed(2); }).join(';');
+    if (key === TWIN._saddleKey) return;
+    TWIN._saddleKey = key;
+    const current = partsNodes.filter(function(p) { return /^鞍座/.test(p.label || ''); });
+    if (current.length === desired.length) {
+        // 数量一致：直接复用模型，逐座对齐（廉价）
+        current.forEach(function(p, i) {
+            p.model.position.set(desired[i].x, desired[i].y, desired[i].z);
+            p.model.visible = true;
+        });
+    } else {
+        // 数量不一致：移除旧鞍座，按真实库位重建（clone 共享几何，廉价）
+        current.forEach(function(p) { if (p.model.parent) p.model.parent.remove(p.model); });
+        for (let i = partsNodes.length - 1; i >= 0; i--) {
+            if (/^鞍座/.test(partsNodes[i].label || '')) partsNodes.splice(i, 1);
+        }
+        for (let i = fixedModels.length - 1; i >= 0; i--) {
+            if (/^鞍座/.test(fixedModels[i].label || '')) fixedModels.splice(i, 1);
+        }
+        desired.forEach(function(pos, i) {
+            const m = saddleTemplate.clone();
+            m.position.set(pos.x, pos.y, pos.z);
+            m.rotation.set(0, 0, 0);
+            styleModel(m, false, 0xffcc00); // 库内鞍座统一黄色
+            scene.add(m);
+            fixedModels.push({ label: '鞍座' + (i + 1), model: m });
+            registerPart('鞍座' + (i + 1), m);
+        });
+        console.log('📦 数字孪生：鞍座已按真实库位重建：' + desired.length + ' 个');
+    }
+}
+
+// orbit 基准原点：取轨道端头A（左下端立柱底部）作为场景锚点（units/ports）的参照原点。
+// 后端 locations 与 bays 共享同一毫米坐标系（原点=仓库某角），而 3D 场景以轨道为参照——
+// 所以先把后端坐标转成相对「后端 orbit 原点」的偏移（/1000 变米），再叠加到「3D orbit 原点」上。
+//   end='A'（缺省）  3D 原点=(cx,0,zMin) 后端原点=(bay X中心, bay yStart)   → 左端头/跨宽下沿
+//   end='B'          3D 原点=(cx,0,zMax) 后端原点=(bay X中心, bay yEnd)     → 右端头/跨宽上沿
+function orbitAnchor(end) {
+    if (!TWIN.bays.length) return null;
+    const b = TWIN.bays[0];
+    if (b.xStart == null || b.xEnd == null || b.yStart == null || b.yEnd == null) return null;
+    const isB = end === 'B';
+    return {
+        x: ((b.xStart + b.xEnd) / 2) / 1000,                // 3D 原点 X（跨 X 中心）
+        z: (isB ? b.yEnd : b.yStart) / 1000 - TWIN.centerZ, // 3D 原点 Z（对应端头底部）
+        backX: (b.xStart + b.xEnd) / 2,                     // 后端原点 X（毫米）
+        backY: isB ? b.yEnd : b.yStart                      // 后端原点 Y（毫米）
+    };
+}
+
+// orbit 从跨尺寸生成：端头立柱落在跨宽两端，顶部梁居中并按跨宽缩放覆盖
+function repositionOrbitFromBay() {
+    const a = orbitAnchor();
+    if (!a) return;
+    const b = TWIN.bays[0];
+    const cx = a.x;
+    const zMin = a.z;
+    const zMax = b.yEnd / 1000 - TWIN.centerZ; // 跨宽上沿
+    const span = zMax - zMin;                  // 跨宽（米）
+    // 指纹比对：跨尺寸未变就不重定位；运行中跨数据变化会自动跟随（不再是一次性锁）
+    const key = cx.toFixed(2) + '|' + span.toFixed(2);
+    if (key === TWIN._orbitKey) return;
+    TWIN._orbitKey = key;
+    [['端头A', zMin], ['端头B', zMax]].forEach(function(pair) {
+        const p = findPartByLabel(pair[0]);
+        if (p) p.model.position.set(cx, 0, pair[1]);
+    });
+    const top = findPartByLabel('顶部');
+    if (top) {
+        // 顶部梁绕 X 转了 270°，本地 Y 轴映射到世界 Z——按世界跨度缩放本地 Y 覆盖跨宽
+        const box = new THREE.Box3().setFromObject(top.model);
+        const len = box.max.z - box.min.z; // 模型当前世界 Z 跨度
+        if (len > 0.01) top.model.scale.y = span / len;
+        top.model.position.set(cx, 18, (zMin + zMax) / 2);
+    }
+    console.log('🛰️ 轨道已按跨尺寸定位：X中心=' + cx.toFixed(1) + 'm · 宽=' + span.toFixed(1) + 'm');
+}
+
+// 静态锚点模型按后端库位定位（料口/车辆等）：从库位数据取坐标，网页怎么摆、3D 就怎么摆。
+// （机组不参与锚定，按 staticModels 写死位置摆放）
+// 定位基准 = orbit 端头（见 orbitAnchor）：每条规则默认参考端头A，可用 anchorEnd:'B' 改参考右端头（如料口）。
+// 后端坐标差 /1000 变米，再叠加到 3D 端头原点。orbit 挪动时锚点随之挪动，二者始终对齐。
+//   x = 端头.x + (xStart - backX)/1000 · z = 端头.z + (yStart - backY)/1000 · y = rule.y ?? zStart/1000
+// 指纹比对：每类别一份指纹，库位未变就不重定位（与鞍座/轨道同思路）。
+// 模型数量可动态增减：modelLabels 复用现有模型，不足时按 spawnTemplate 克隆补齐；模板未就绪则等下次 poll 重试。
+function repositionAnchoredFromLocations(locations) {
+    const rules = [
+        WMS_SCENE_CONFIG.anchors.ports,
+        WMS_SCENE_CONFIG.anchors.vehicles
+    ];
+    rules.forEach(function(rule) {
+        if (!rule || !rule.categories || !rule.modelLabels) return;
+        const anc = orbitAnchor(rule.anchorEnd); // 每类锚点参考自己的端头（默认 A=左端，料口 anchorEnd:'B' 参考右端）
+        if (!anc) return; // 无 orbit 基准（bays 缺失）→ 锚点保持原位，不与轨道错位
+        const locs = (locations || []).filter(function(l) {
+            return rule.categories.indexOf(l.category) >= 0 && l.xStart != null && l.yStart != null;
+        });
+        if (!locs.length) return; // 后端缺该类库位（如本项目无车辆库位）→ 模型保持配置原始位置
+        // 去重：机组加工位按机组编号分组（M-A-SLOT-1 → M-A），其余按库位 code
+        const byCode = {};
+        locs.forEach(function(l) {
+            const code = (rule.groupByCode ? String(l.code || '').split('-SLOT-')[0] : l.code) || l.code || String(l.id);
+            if (!byCode[code]) byCode[code] = l;
+        });
+        const sorted = Object.keys(byCode).sort();
+        const N = sorted.length;
+        // 溢出模型策略：extend=模型多于后端库位时，多余的顺延到同类库位行末尾（如机组3复制型→机器线右侧）
+        const useOverflow = rule.overflow === 'extend';
+        // 指纹坐标部分 = orbit 原点 + 相对 orbit 的偏移：units/ports 相对轨道端头A 的距离
+        // （含 orbit 原点，centerZ/bay 变化导致轨道挪动时锚点也会跟随重定位）
+        const coordKey = anc.x.toFixed(2) + '|' + anc.z.toFixed(2) + '|' + N + '|' + sorted.map(function(code) {
+            const l = byCode[code];
+            return ((l.xStart - anc.backX) / 1000).toFixed(2) + ',' + ((l.yStart - anc.backY) / 1000).toFixed(2);
+        }).join(';');
+        // 模型实例：先复用 modelLabels 里已有的（extend 时全部复用、多余的顺延；否则只取前 N 个），
+        // 不足 N 个则克隆 spawnTemplate 补齐到 N 个；模板未就绪则等下次 poll 重试
+        const parts = [];
+        const limit = useOverflow ? rule.modelLabels.length : Math.min(N, rule.modelLabels.length);
+        for (let i = 0; i < limit; i++) {
+            const p = findPartByLabel(rule.modelLabels[i]);
+            if (p) parts.push(p);
+        }
+        let spawnIdx = rule.modelLabels.length;
+        while (parts.length < N) {
+            const label = rule.partPrefix + (spawnIdx + 1);
+            const exist = findPartByLabel(label);
+            if (exist) { parts.push(exist); spawnIdx++; continue; } // 已克隆过则复用，不重复克隆
+            const tpl = findPartByLabel(rule.spawnTemplate);
+            if (!tpl) break; // 模板未就绪，先不设指纹，下次 poll 再补齐
+            const m = tpl.model.clone();
+            m.rotation.copy(tpl.model.rotation);
+            m.visible = true;
+            scene.add(m);
+            registerPart(label, m);
+            fixedModels.push({ label: label, model: m });
+            parts.push({ label: label, model: m });
+            spawnIdx++;
+        }
+        if (parts.length < N) return; // 尚未凑齐（模板未就绪），保留旧指纹，等下次补齐
+        // 完整指纹 = 溢出策略 + 实际模型数 + 坐标指纹：模型加载/克隆补齐后 parts 增多也会触发重定位
+        const key = (rule.overflow || 'keep') + '|' + parts.length + '|' + coordKey;
+        if (key === TWIN['_anchorKey_' + rule.categories[0]]) return; // 数量/坐标未变 → 跳过
+        TWIN['_anchorKey_' + rule.categories[0]] = key;
+        sorted.forEach(function(code, i) {
+            const prt = parts[i];
+            if (!prt) return;
+            const l = byCode[code];
+            prt.model.position.set(
+                anc.x + (l.xStart - anc.backX) / 1000, // 3D x = orbit 原点 + 相对偏移
+                rule.y != null ? rule.y : (l.zStart || 0) / 1000, // 3D y = 规则覆盖高度或库位 zStart 折算
+                anc.z + (l.yStart - anc.backY) / 1000  // 3D z = orbit 原点 + 相对偏移
+            );
+        });
+        // extend：模型多于后端库位时，多余的顺延到该行末尾（间距 = 库位平均间距），与前面排成一行
+        if (useOverflow && parts.length > N) {
+            const locs = sorted.map(function(c) { return byCode[c]; });
+            const lastL = locs[locs.length - 1];
+            const lastX = anc.x + (lastL.xStart - anc.backX) / 1000;
+            const lastZ = anc.z + (lastL.yStart - anc.backY) / 1000;
+            const lastY = rule.y != null ? rule.y : (lastL.zStart || 0) / 1000;
+            const firstX = anc.x + (locs[0].xStart - anc.backX) / 1000;
+            const gap = locs.length > 1 ? (lastX - firstX) / (locs.length - 1) : 10;
+            for (let j = N; j < parts.length; j++) {
+                const prt = parts[j];
+                if (prt) prt.model.position.set(lastX + (j - N + 1) * gap, lastY, lastZ);
+            }
+            console.log('📍 数字孪生：' + rule.categories.join('/') + ' 溢出模型已顺延 ' + (parts.length - N) + ' 处');
+        }
+        console.log('📍 数字孪生：' + rule.categories.join('/') + ' 已相对轨道定位 ' + N + ' 处');
+    });
+}
+
+function findAssemblyByName(name) {
+    let found = null;
+    assemblies.forEach(function(a) { if (a.name === name) found = a; });
+    return found;
+}
+// ============================================================
+// 零件角色解析 resolveRole：优先读模型清单的 role 字段，其次按标签前缀兜底
+// （兼容动态生成的 '钢卷3/4' 等不在清单中的零件）。
+// 行车号→总成名/钢卷名等绑定在 WMS_SCENE_CONFIG.twin 中统一配置。
+// ============================================================
+function resolveRole(label) {
+    const hit = WMS_SCENE_CONFIG.staticModels.concat(WMS_SCENE_CONFIG.adjustableModels)
+        .find(function(m) { return m.label === label; });
+    if (hit && hit.role) return hit.role;
+    if (label.indexOf('大型车辆') === 0) return 'truck';
+    if (label.indexOf('小型车辆') === 0) return 'trolley';
+    if (label.indexOf('夹钳') === 0) return 'clamp';
+    if (label.indexOf('吊钩') === 0) return 'hook';
+    if (label.indexOf('钢卷') === 0) return 'coil';
+    return null; // 其他零件不参与数字孪生驱动
+}
+// 渲染右侧实时数据面板
+function renderTwinPanel() {
+    const panel = document.getElementById('twin-panel');
+    const body = document.getElementById('twin-body');
+    if (!panel || !body) return;
+    panel.style.display = 'block';
+
+    if (!TWIN.connected && !TWIN.error) { body.innerHTML = '<div class="twin-muted">连接后端…</div>'; return; }
+    if (!TWIN.connected) {
+        body.innerHTML = '<div class="twin-err">⚠️ 无法连接后端：' + TWIN.error + '</div>' +
+            '<div class="twin-muted">请确认 npm run api:dev 已启动，且 API 可访问</div>';
+        return;
+    }
+    if (!TWIN.cranes.length) { body.innerHTML = '<div class="twin-muted">无行车数据</div>'; return; }
+    const d = new Date(TWIN.lastUpdate);
+    const ts = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+    body.innerHTML = '<div class="twin-muted" style="margin-bottom:4px">📡 实时 · 更新 ' + ts + ' · ' + TWIN.cranes.length + ' 行车</div>' +
+        twinCards(TWIN.cranes);
+}
+
+function twinCards(cranes) {
+    return cranes.map(function(c) {
+        const isBusy = !(c.auto && c.ready && c.requestOrder);
+        return '<div class="crane-card">' +
+            '<div class="code">' + c.craneCode + '<span style="float:right;color:' + (c.loaded ? '#fbbf24' : '#64748b') + '">' + (c.loaded ? '●载货' : '○空钩') + '</span></div>' +
+            '<div class="coord" style="color:#667">' + (c._moving ? '移动中' : '静止') + ' · ' + (isBusy ? '执行中' : '就绪') + (c.directorAction ? ' · 避让:' + c.directorAction : '') + '</div>' +
+            '<div class="coord">x=' + c.x + ' · y=' + c.y + ' · z=' + c.z + ' · 开度=' + c.opening + '</div>' +
+            '<div class="coord" style="color:#667">' + (c.currentOrder ? ('指令#' + c.currentOrder.id + ' · 步' + (c.currentOrder.step ?? -1) + ' · ' + c.currentOrder.status) : '空闲') + '</div>' +
+        '</div>';
+    }).join('');
+}
+
+// 数字孪生驱动：每帧把行车坐标瞬时 set 到对应运输组
+//   合理构建：大车只沿 X(跨长) · 小车沿 Z(跨宽) · 夹钳/吊钩跟随小车并 Y 升降 · opening 对称开合
+
+// 确保运输组有可视化钢卷：已有则复用；没有则从源模型克隆一个「指令钢卷」挂到 scene。
+// 钢卷不是凭空出现——只在该行车执行指令时由 driveTwin 按指令 From 库位定位：
+// 空钩固定在起点/落点库位、载货跟随吊钩、无指令则隐藏。
+function ensureGroupCoil(a, seq, fromX, fromZ) {
+    if (!a || !a.group) return null;
+    if (a._coilId) {
+        const prev = findPartById(a._coilId);
+        if (prev) return prev;
+    }
+    const src = fixedModels.find(function(f) { return f.label === WMS_SCENE_CONFIG.twin.sourceCoilLabel; });
+    if (!src) return null; // 源钢卷未就绪
+    const model = src.model.clone();
+    model.rotation.copy(src.model.rotation);
+    model.traverse(function(child) { if (child.isMesh) { child.castShadow = true; child.receiveShadow = true; } });
+    // 初始定位于指令起点库位（世界坐标，独立挂 scene，不挂任何总成组）
+    const start = { x: fromX || 0, z: fromZ || 0 };
+    model.position.set(start.x, TWIN.placeY, start.z);
+    model.visible = false;   // 显示与否由 driveTwin 按指令/载货状态控制
+    scene.add(model);
+    const node = registerPart(WMS_SCENE_CONFIG.twin.coilName(seq), model);
+    node.parentId = null;   // 钢卷独立，不属于任何总成
+    node._spawnTarget = model.scale.clone(); // 记录目标缩放（源钢卷比例）
+    model.scale.set(0, 0, 0);                // 生成动画起点：从鞍座快速弹出（scale 0→1）
+    node._spawnAt = performance.now();
+    a._coilId = node.id;    // 记录归属组，供 driveTwin 按组取卷
+    console.log('🎬 数字孪生：为 ' + a.name + ' 生成指令钢卷（' + node.label + '）');
+    return node;
+}
+
+// 毫米 → 3D 世界坐标（跨长 x / 跨宽 z）
+function mmX(v) { return (v == null ? 0 : v) / 1000; }
+function mmZ(v) { return (v == null ? 0 : v) / 1000 - TWIN.centerZ; }
+
+function driveTwin() {
+    // 只显示后端真实存在的行车：读到数据的车才显示，无对应数据的运输组一律隐藏
+    const cranes = TWIN.cranes || [];
+    const activeNames = {};
+    cranes.forEach(function(c) { activeNames[WMS_SCENE_CONFIG.twin.assemblyName(c.craneCode, 0)] = true; });
+    for (const a of assemblies.values()) {
+        if (a.group) a.group.visible = !!activeNames[a.name];
+    }
+    if (!TWIN.connected || !cranes.length) return;
+    // 小车/夹钳/吊钩 z 严格限制在已部署鞍座范围内，绝不越界
+    const clampZ = function(z) { return Math.min(TWIN.zMax, Math.max(TWIN.zMin, z)); };
+
+    // easeOutCubic：快速起步、缓慢收尾，用于「速度快但保留过程」的生成/动作动画
+    const easeOutCubic = function(k) { return 1 - Math.pow(1 - k, 3); };
+
+    // 放卷动作链动画时长（吊钩下降放卷 + 抓夹张开 + 空钩回升）：快（0.7s）但保留完整动作序列
+    const DROP_ANIM_MS = 700;
+    // 起吊动作链动画时长（张开下降抓取 + 夹紧带卷上升）：快（0.7s），保证抓夹与钢卷垂直运动同步
+    const PICK_ANIM_MS = 700;
+    // 钢卷生成动画时长：从鞍座/库位快速弹出（0.6s）——快但清晰可见，不能一闪而过
+    const SPAWN_ANIM_MS = 600;
+    cranes.forEach(function(c, i) {
+        const seq = parseInt(String(c.craneCode).split('-').pop()) || (i + 1);
+        const a = findAssemblyByName(WMS_SCENE_CONFIG.twin.assemblyName(c.craneCode, i));
+        if (!a || !a.group) return;
+        // 悬浮标签更新为真实行车号（如「行车 1-1」）；行车号变化时才重绘
+        if (a._label && a._labelCode !== c.craneCode) {
+            a._labelCode = c.craneCode;
+            updateGroupLabel(a, '行车 ' + c.craneCode);
+        }
+        // ===== 显示策略：行车始终显示（空钩/载货状态由面板标注）；钢卷只在有指令时显示 =====
+        const ord = c.currentOrder || null;
+        a.group.visible = true;   // 行车常显示，不隐藏空闲车
+        // From/To 坐标缺失（异常数据）时兜底：用行车当前 X / 跨宽中心，避免钢卷被放到场景外
+        const fromX3 = (ord && ord.fromX != null) ? mmX(ord.fromX) : a.group.position.x;
+        const fromZ3 = (ord && ord.fromY != null) ? mmZ(ord.fromY) : 0;
+        const toX3 = (ord && ord.toX != null) ? mmX(ord.toX) : fromX3;
+        const toZ3 = (ord && ord.toY != null) ? mmZ(ord.toY) : fromZ3;
+        // 钢卷：有指令才生成/显示（按指令 From 库位，不无中生有）；无指令取回已有卷并隐藏
+        const coil = ord
+            ? ensureGroupCoil(a, seq, fromX3, fromZ3)
+            : (a._coilId ? findPartById(a._coilId) : null);
+        if (coil) coil.model.visible = !!ord || !!a._dropAnim; // 放卷动画期间即使指令已消失也保留钢卷可见
+        // 夹取过程日志（新指令启动 / 起吊 / 放卷 / 结束各打一条，便于排查过程是否可见）
+        if (ord && a._lastOrd !== ord.id) {
+            a._lastOrd = ord.id;
+            a._dropAnim = null; // 新指令接管：作废上一指令未播完的放卷动画，避免覆盖新指令动作
+            a._pickAnim = null; // 同理清掉未播完的起吊动画
+            a._pickDone = false; // 新指令：允许重新播放起吊动作链动画
+            // 每次新指令都重放「生成」动画：钢卷在鞍座上快速弹出（scale 0→1），速度快但保留生成过程
+            // 注意：不能在此用 model.scale.clone() 重建 _spawnTarget——此时 scale 已被归 0，
+            // clone 会拿到 scale(0) 并覆盖 ensureGroupCoil 记录的源比例，导致钢卷永远不可见。
+            // _spawnTarget 只在首次创建时记录一次，复用卷保持不变。
+            if (coil) {
+                if (!coil._spawnTarget) coil._spawnTarget = coil.model.scale.clone();
+                coil.model.scale.set(0, 0, 0);
+                coil._spawnAt = performance.now();
+            }
+            console.log('🎬 ' + c.craneCode + ' 指令#' + ord.id + ' 启动 · 起点(' + (ord.fromX ?? '-') + ',' + (ord.fromY ?? '-') + ') 终点(' + (ord.toX ?? '-') + ',' + (ord.toY ?? '-') + ') · 钢卷' + (coil ? '已生成' : '未生成') + ' · 行车位置(' + (c.x ?? '-') + ',' + (c.y ?? '-') + ') 开度' + (c.opening ?? '-'));
+        }
+        if (!ord) {
+            if (a._lastLoaded === true) console.log('🏁 ' + c.craneCode + ' 指令结束');
+            // 兜底：放卷翻转恰发生在指令完成帧（ord 已消失）时仍触发放卷动作链动画，
+            // 让「抓夹张开 + 吊钩下降」即使没有指令数据也可见地播完
+            if (a._lastLoaded && !c.loaded && !a._dropAnim) {
+                a._dropAnim = { t0: performance.now(), dur: DROP_ANIM_MS, hoist: TWIN.to3D(c).hoist };
+            }
+            a._lastLoaded = false;
+            a._lastOrd = null;
+            if (!a._dropAnim) return; // 无指令且无放卷动画：行车静止在当前位置，坐标不驱动
+        }
+        if (a._lastLoaded !== c.loaded) {
+            // 放卷动作链：loaded true→false 时前端主动补播动画（抓夹张开 + 吊钩下降放卷 + 空钩回升），
+            // 速度快但保证可见——避免 poll 间隙错过后端 step5 下降→step6 松开→step7 回升的真实序列
+            if (a._lastLoaded && !c.loaded && !a._dropAnim) {
+                a._dropAnim = { t0: performance.now(), dur: DROP_ANIM_MS, hoist: TWIN.to3D(c).hoist };
+            }
+            a._lastLoaded = c.loaded;
+            console.log(c.loaded ? ('📦 ' + c.craneCode + ' 起吊（位置 ' + (c.x ?? '-') + ',' + (c.y ?? '-') + '）') : ('🗑 ' + c.craneCode + ' 放卷落位'));
+        }
+
+        // 用插值坐标驱动（上一轮→本轮线性过渡），使大车/小车/吊钩/钢卷移动连续平滑；
+        // 日志/钢卷库位定位仍用原始 c 坐标（反映真实数据，不随动画偏移）
+        const p3 = TWIN.to3D(TWIN.interpCrane(c)); // {x=跨长m, z=跨宽m(相对中心), hoist=起升m}
+
+        // ===== 大型车辆（组整体）：只沿 X（跨长）行走；Z 固定 0，绝不沿跨宽跑 =====
+        a.group.position.x = p3.x;
+        a.group.position.z = 0;
+
+        // ===== 组内零件按各自职责驱动（resolveRole 角色绑定） =====
+        // PLC opening 值域 [gripOpening=100 夹紧, releaseOpening=2000 松开]（毫米），不能直接 mm/1000 当米用
+        //（夹紧 100→0.1m 会把吊钩挤进钢卷内部、松开 2000→2.0m 又会甩太开，与钢卷脱节）。
+        // 映射为吊钩半开距：夹紧=贴住钢卷两侧（卷半径 0.95m），松开=大幅张开（2.0m）让钢卷脱出。
+        const GRIP_OPENING = 100, RELEASE_OPENING = 2000;
+        const GAP_GRIP = 0.95, GAP_RELEASE = 2.0;
+        const o = Math.min(RELEASE_OPENING, Math.max(GRIP_OPENING, c.opening || GRIP_OPENING));
+        const gap = GAP_GRIP + (GAP_RELEASE - GAP_GRIP) * (o - GRIP_OPENING) / (RELEASE_OPENING - GRIP_OPENING);
+        // 起吊/放卷动作链动画：保证抓夹与钢卷垂直运动同步，避免「抓夹先下、上升时钢卷才突然出现」。
+        // 起吊(pickAnim)：行车到起点库位后播放「张开下降抓取 → 夹紧带卷上升」，上升后进入快速搬运；
+        // 放卷(dropAnim)：loaded 翻转后播放「抓夹张开 + 吊钩下降放卷 + 空钩回升」。
+        // 动画期间用动画 hoist/gap 覆盖真实值，结束时对齐真实（后端已恢复 safeLiftHeight）→ 衔接无跳变。
+        let pickAnim = a._pickAnim;
+        const dropAnim = a._dropAnim;
+        let effHoist = p3.hoist;
+        let gapAnim = null;
+        // 起吊动画触发：钢卷已生成、未载货、行车已到起点库位、指令尚在放卷前（step<7）。
+        // 放宽触发（不再卡 step<4 / 高位）以覆盖 poll 错过 step 时序的情况，保证
+        // 「下降抓取时钢卷已在点位」，而非等到 loaded 翻转（上升后）钢卷才出现。
+        if (!pickAnim && !dropAnim && coil && !c.loaded && !a._pickDone) {
+            const step = (ord && ord.step != null) ? ord.step : -1;
+            const atFrom = Math.abs(p3.x - fromX3) < 0.6 && Math.abs(clampZ(p3.z) - fromZ3) < 0.6;
+            if (step >= 0 && step < 7 && atFrom) {
+                pickAnim = a._pickAnim = { t0: performance.now(), dur: PICK_ANIM_MS, hoist: p3.hoist };
+            }
+        }
+        if (pickAnim) {
+            const dt = Math.min(1, (performance.now() - pickAnim.t0) / pickAnim.dur);
+            // 下降段（0~0.45）：吊钩从高位降到钢卷中轴线（effHoist 最低 = -grabHookCenter，
+            // 吊钩可见中心正好落在钢卷中心 1.75m），两钩张开钳向卷中部
+            const kD = Math.min(1, dt / 0.45);
+            const down = pickAnim.hoist - (pickAnim.hoist + TWIN.grabHookCenter) * kD;
+            // 上升段（0.45~1）：从钢卷中心带卷升起，对齐真实 hoist
+            const kU = Math.min(1, (dt - 0.45) / 0.55);
+            effHoist = (dt >= 0.45) ? (-TWIN.grabHookCenter + (p3.hoist + TWIN.grabHookCenter) * kU) : down;
+            gapAnim = (dt >= 0.45) ? GAP_GRIP : GAP_RELEASE; // 下降段张开、上升段夹紧
+            if (dt >= 1) { a._pickAnim = null; a._pickDone = true; if (coil) coil._liftK = 1; } // 起吊动画结束：钢卷已随吊钩升起，_liftK 直接对齐 1，避免衔接处二次升降
+        }
+        if (dropAnim) {
+            const dt = Math.min(1, (performance.now() - dropAnim.t0) / dropAnim.dur);
+            // 下降段与抓夹张开同步（lowerK = 张开到位占比 0.35）：吊钩降到钢卷中轴线
+            // （effHoist 最低 = -grabHookCenter，吊钩可见中心落在钢卷中心），两钩张开放卷；
+            // 之后吊钩/抓夹立即空钩回升，钢卷由 _dropLow 锁在鞍座不动。
+            const lowerK = 0.35;
+            const kD = Math.min(1, dt / lowerK);
+            const down = dropAnim.hoist - (dropAnim.hoist + TWIN.grabHookCenter) * kD; // 0~0.35：吊钩降到钢卷中轴线
+            const kU = Math.min(1, (dt - lowerK) / (1 - lowerK));
+            effHoist = (dt >= lowerK) ? (-TWIN.grabHookCenter + (p3.hoist + TWIN.grabHookCenter) * kU) : down; // 0.35~1：空钩回升对齐真实
+            gapAnim = GAP_GRIP + (GAP_RELEASE - GAP_GRIP) * Math.min(1, dt / 0.35); // 抓夹张开
+            if (dt >= 1) { a._dropAnim = null; if (coil) coil._liftK = 0; } // 放卷动画结束：钢卷已落在鞍座，_liftK 归 0——钩爪空钩回升时钢卷留在鞍座，不再随抓夹升起
+        }
+        let clamp = null, hookA = null, hookB = null;
+        a.childIds.forEach(function(cid) {
+            const p = findPartById(cid);
+            if (!p) return;
+            const role = resolveRole(p.label || '');
+            if (role === 'trolley') {
+                // 小车沿跨宽(Z)行走：跟随行车 y，且限制在鞍座区
+                p.model.position.z = clampZ(p3.z);
+            } else if (role === 'clamp') {
+                clamp = p;
+                // 夹钳基准（position，已补偿模型内部位移 _yCenter）：
+                // 可见中心 = 吊钩可见中心 + grabClampAboveHook，hoist=0 时恰好悬挂于吊钩上方
+                if (p._hoistBase === undefined) p._hoistBase = (TWIN.placeY + TWIN.grabHookCenter + TWIN.grabClampAboveHook - (p.model._yCenter || 0)) - a.group.position.y;
+                p.model.position.z = clampZ(p3.z); // 夹钳位于小车正下方（跨宽中心）
+                p.model.position.y = p._hoistBase + effHoist;
+            } else if (role === 'hook') {
+                if (!hookA) hookA = p;
+                else if (!hookB) hookB = p;
+            }
+        });
+        // 吊钩：跟随小车 z（对称开合，限幅），y 起升
+        // 吊钩基准（position，已补偿模型内部位移 _yCenter）：可见中心 = 卷可见中心 + grabHookCenter
+        // 即吊钩托住钢卷上缘（卷半高 1.0），hoist=0 恰好够到钢卷
+        // 吊钩：相对夹钳正下方 hookCenter（= 小车跨宽中心）对称展开/收缩
+        // 开度受鞍座边界限制自动收缩，保证左右钩始终对称，不会出现只动一边
+        const hookCenter = clampZ(p3.z);
+        // 吊钩半开距：夹紧=贴住钢卷两侧（卷半径 0.95m），松开=大幅张开（2.0m）让钢卷脱出。
+        // 开合只由 opening/动作链动画决定，用固定鞍座半宽做硬上限——不再随小车位置反复收缩张开，
+        // 否则抓夹沿 Z 移动靠近边界时会被挤压合并、离开时又张开。
+        const maxGap = (TWIN.zMax - TWIN.zMin) / 2;
+        const gapEff = Math.max(0.1, Math.min(gapAnim != null ? gapAnim : gap, maxGap));
+        [hookA, hookB].forEach(function(p, idx) {
+            if (!p) return;
+            if (p._hoistBase === undefined) p._hoistBase = (TWIN.placeY + TWIN.grabHookCenter - (p.model._yCenter || 0)) - a.group.position.y;
+            const side = (idx === 0) ? -1 : 1;
+            p.model.position.z = hookCenter + side * gapEff;
+            p.model.position.y = p._hoistBase + effHoist;
+        });
+        // ===== 钢卷（已在顶部按指令生成）：载货跟随吊钩；空钩按指令库位定位（起点等夹/落点已放） =====
+        // 高度控制：载货由 _liftK 平滑升起（消除 loaded 翻转瞬间的「突然抓取」）；
+        // 放卷动作链动画期间由 _dropLow 只降不升地跟随吊钩落到库位（消除「突然落地」）。
+        if (coil) {
+            // 生成动画：钢卷在鞍座/库位上快速弹出（scale 0→1），快（0.35s）但保留「生成」过程
+            if (coil._spawnAt !== undefined) {
+                const sk = Math.min(1, (performance.now() - coil._spawnAt) / SPAWN_ANIM_MS);
+                coil.model.scale.copy(coil._spawnTarget).multiplyScalar(easeOutCubic(sk));
+                if (sk >= 1) coil._spawnAt = undefined;
+            }
+            // 放卷动作链期间：钢卷跟随吊钩落到鞍座后锁定（只降不升）。_dropLow 存钢卷放卷中的最低绝对 Y。
+            // 钢卷中心 = 吊钩可见中心（placeY + grabHookCenter + effHoist）——两钩水平钳住卷中部；
+            // 以 dropAnim.t0 标记动画实例，每次新放卷重置，让钢卷从载货位平滑落座，最低贴鞍座不插地。
+            if (dropAnim) {
+                const targetY = TWIN.placeY + TWIN.grabHookCenter + effHoist;
+                if (coil._dropAnimId !== dropAnim.t0) { coil._dropAnimId = dropAnim.t0; coil._dropLow = undefined; }
+                if (coil._dropLow === undefined) coil._dropLow = targetY;
+                else coil._dropLow = Math.min(coil._dropLow, targetY);
+                if (coil._dropLow < TWIN.placeY) coil._dropLow = TWIN.placeY; // 最低贴鞍座面
+            }
+            // X/Z：载货跟随吊钩；放卷动画期间钢卷在落点（行车正下方）也跟随行车当前位置——
+            // 不能依赖 ord.step：放卷翻转帧 ord 可能已消失（step 取 -1 会误判成起点库位，
+            // 导致钢卷被放到起点而不是实际落点）。空钩无动画时按指令库位定位。
+            if (c.loaded || dropAnim) {
+                coil.model.position.x = p3.x;
+                coil.model.position.z = clampZ(p3.z);
+            } else {
+                const step = (ord && ord.step != null) ? ord.step : -1;
+                const px = (step >= 7) ? toX3 : fromX3;
+                const pz = (step >= 7) ? toZ3 : fromZ3;
+                coil.model.position.x = px;
+                coil.model.position.z = pz;
+            }
+            // Y：起吊动画期间下降段钢卷在库位等待、上升段随吊钩升起（与抓夹垂直运动同步，
+            //    不再「抓夹先下、上升时钢卷才突然出现」）；放卷动画期间只降不升；
+            //    否则由 _liftK 平滑过渡（载货升起 / 空钩落位）
+            if (pickAnim) {
+                // 下降段：钢卷在鞍座等待（两钩张开）；上升段：钢卷随吊钩水平升起（两钩钳住卷中部）
+                const pt = Math.min(1, (performance.now() - pickAnim.t0) / pickAnim.dur);
+                coil.model.position.y = (pt >= 0.45) ? (TWIN.placeY + TWIN.grabHookCenter + effHoist) : TWIN.placeY;
+            } else if (dropAnim) {
+                // 放卷：跟随吊钩落到鞍座（_dropLow 已锁定最低点），不随空钩回升
+                coil.model.position.y = coil._dropLow;
+            } else {
+                const liftTarget = c.loaded ? 1 : 0;
+                if (coil._liftK === undefined) coil._liftK = liftTarget;
+                coil._liftK += (liftTarget - coil._liftK) * 0.06; // 每帧趋近 6%（约 0.8s 完成起吊/落位）
+                if (Math.abs(liftTarget - coil._liftK) < 0.002) coil._liftK = liftTarget;
+                // 载货：钢卷中心 = 吊钩中心（placeY + grabHookCenter + hoist，两钩水平钳住卷中部）；
+                // 空钩：钢卷躺在鞍座（中心 = placeY）。_liftK 在 0（落座）↔ 1（随钩）间平滑过渡。
+                // 修 bug：原式 placeY + grabHookCenter + hoist*_liftK 在空钩时多加了 grabHookCenter，
+                // 放卷动画一结束钢卷就弹回 1m 高、悬在鞍座上方，看起来像「跟着吊钩走」。
+                coil.model.position.y = TWIN.placeY + (TWIN.grabHookCenter + p3.hoist) * coil._liftK;
+            }
+        }
+    });
+}
+
+// ---------- 动画 ----------
+function animate() {
+    requestAnimationFrame(animate);
+
+    setupPresetSimulation(); // 等零件就绪后建立运输组总成
+
+    driveTwin();   // 数字孪生：行车坐标 → 运输组（monitor 动则动、空闲则静止）
+
+    controls.update();
+    renderer.render(scene, camera);
+}
+animate();
+
+// 启动数字孪生：轮询 WMS monitor 实时数据
+TWIN.start();
+
+console.log('✅ 场景已启动，共 ' + totalCount + ' 个模型 · 总成系统就绪');
+</script>
+</body>
+</html>

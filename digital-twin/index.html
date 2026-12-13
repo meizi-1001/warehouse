@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>无人行车库区 · 演示系统</title>
+    <style>
+      :root {
+        --bg: #070b11;
+        --side: #0c131c;
+        --side2: #101a25;
+        --line: #1b2836;
+        --text: #cdd9e6;
+        --muted: #71869c;
+        --accent: #22d3ee;
+        --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.5 system-ui, 'Microsoft YaHei', sans-serif; overflow: hidden; }
+
+      /* ===== 顶栏（无任何公司标识）===== */
+      header {
+        height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 14px;
+        background: linear-gradient(180deg, #0e1723, #0a1118); border-bottom: 1px solid var(--line);
+      }
+      header .title { font-size: 13.5px; font-weight: 600; letter-spacing: .3px; }
+      header .sub { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+      header .spacer { flex: 1; }
+      header a.link {
+        font-size: 12px; color: #a9bccd; text-decoration: none; border: 1px solid #1e3346;
+        padding: 5px 10px; border-radius: 6px; background: #101c28;
+      }
+      header a.link:hover { border-color: var(--accent); color: #fff; }
+
+      /* ===== 主体：左菜单 + 右内容 ===== */
+      .app { display: grid; grid-template-columns: 216px 1fr; height: calc(100vh - 48px); }
+      aside {
+        background: var(--side); border-right: 1px solid var(--line);
+        display: flex; flex-direction: column; padding: 8px 0; overflow-y: auto;
+      }
+      aside .group { padding: 10px 16px 4px; font-size: 10.5px; color: #5b7085; letter-spacing: .5px; }
+      aside .item {
+        display: flex; align-items: center; gap: 10px; padding: 9px 16px; cursor: pointer;
+        color: #a9bccd; font-size: 13px; border-left: 3px solid transparent; user-select: none;
+      }
+      aside .item:hover { background: var(--side2); color: #e6f2ff; }
+      aside .item.active { background: rgba(34, 211, 238, .12); border-left-color: var(--accent); color: #eaf9ff; }
+      aside .item .ico { width: 16px; text-align: center; color: var(--accent); font-size: 13px; }
+      aside .divider { height: 1px; background: var(--line); margin: 8px 12px; }
+      aside .foot { margin-top: auto; padding: 10px 16px; font-family: var(--mono); font-size: 10px; color: #4f6376; }
+
+      main { position: relative; min-width: 0; }
+      iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
+
+      /* 载入提示 */
+      #loading {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        background: rgba(7, 11, 17, .86); color: var(--accent); font-size: 13px; z-index: 5; pointer-events: none;
+        transition: opacity .25s; opacity: 0;
+      }
+      #loading.show { opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="title">无人行车库区 · 演示系统</span>
+      <span class="sub" id="crumb">3D场景</span>
+      <span class="spacer"></span>
+      <a class="link" href="http://localhost:19127/" target="_blank" title="需要先启动后端与前端服务">打开完整后台</a>
+    </header>
+
+    <div class="app">
+      <aside id="menu">
+        <div class="group">场景</div>
+        <div class="item active" data-page="scene"><span class="ico">▣</span>3D场景</div>
+        <div class="item" data-page="db"><span class="ico">▤</span>数据库展示</div>
+        <div class="divider"></div>
+        <div class="group">孪生</div>
+        <div class="item" data-page="twin"><span class="ico">◈</span>数字孪生驾驶舱</div>
+        <div class="divider"></div>
+        <div class="group">设备调试</div>
+        <div class="item" data-page="debug"><span class="ico">◎</span>坐标调试</div>
+        <div class="foot">本地演示 · 无需联网</div>
+      </aside>
+
+      <main>
+        <iframe id="frame" src="about:blank" title="内容区" allow="webgl; fullscreen"></iframe>
+        <div id="loading">正在加载页面…</div>
+      </main>
+    </div>
+
+    <script>
+      const PAGES = {
+        scene: { src: './warehouse-3d.html', name: '3D场景', heavy: true },
+        db: { src: './db.html', name: '数据库展示' },
+        twin: { src: './twin.html', name: '数字孪生驾驶舱' },
+        debug: { src: './warehouse-debug.html', name: '坐标调试' },
+      };
+
+      const frame = document.getElementById('frame');
+      const crumb = document.getElementById('crumb');
+      const loading = document.getElementById('loading');
+      const items = [...document.querySelectorAll('#menu .item')];
+      let current = 'scene';
+
+      function go(page, push = true) {
+        const conf = PAGES[page];
+        if (!conf) return;
+        current = page;
+        items.forEach(i => i.classList.toggle('active', i.dataset.page === page));
+        crumb.textContent = conf.name;
+        document.title = `${conf.name} · 无人行车库区`;
+        // 3D 场景加载 60MB 模型较慢，给个提示
+        if (conf.heavy) {
+          loading.textContent = '正在加载 3D 模型（约 60 MB）…';
+          loading.classList.add('show');
+        } else {
+          loading.textContent = '正在加载页面…';
+          loading.classList.add('show');
+        }
+        frame.src = conf.src;
+        if (push) history.replaceState(null, '', `?page=${page}`);
+      }
+
+      frame.addEventListener('load', () => loading.classList.remove('show'));
+
+      document.getElementById('menu').addEventListener('click', e => {
+        const item = e.target.closest('.item[data-page]');
+        if (item) go(item.dataset.page);
+      });
+
+      // 支持 ?page=db / ?page=twin 直达
+      const page = new URLSearchParams(location.search).get('page');
+      go(PAGES[page] ? page : 'scene', false);
+    </script>
+  </body>
+</html>

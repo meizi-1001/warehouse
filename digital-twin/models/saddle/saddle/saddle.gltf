@@ -1,0 +1,299 @@
+{
+	"asset": {
+		"generator": "SOLIDWORKSGLTF",
+		"version" : "2.0"
+	},
+"extensionsUsed": [ "KHR_lights_punctual", "Solidworks_custom_properties", "KHR_draco_mesh_compression"],
+"extensionsRequired": [ "KHR_draco_mesh_compression" ],
+	"scene" : 0,
+	"scenes": [
+		{
+			"name": "Default - Display State-1",
+			"nodes": [
+				0, 1]
+		}
+	],
+	"nodes": [
+		{
+			"matrix": [
+				0.998098,					0.0409286,					0.0461037,					0,
+				-0.0238369,					0.945875,					-0.323656,					0,
+				-0.0568551,					0.321941,					0.945051,					0,
+				-1.94588,					9.2377,					25.9712,					1
+			]
+			,"camera": 0
+			,"name": "current"		}
+,
+		{
+			"children": [
+				2, 3, 4
+			]
+			,"name": "鞍座中"		}
+,
+		{
+			"matrix": [
+				1,					0,					0,					0,
+				0,					1,					0,					0,
+				0,					0,					1,					0,
+				-0.275,					-3.46945e-18,					1.11022e-16,					1
+			]
+			,"mesh": 0
+			,"name": "鞍座侧m-1"		}
+,
+		{
+			"matrix": [
+				-1,					-1.38778e-17,					1.71798e-17,					0,
+				-1.38778e-17,					1,					1.249e-16,					0,
+				-1.71798e-17,					1.249e-16,					-1,					0,
+				0.275,					1.80411e-16,					-1.94289e-16,					1
+			]
+			,"mesh": 1
+			,"name": "鞍座侧m-2"		}
+,
+		{
+			"matrix": [
+				1,					0,					0,					0,
+				0,					1,					0,					0,
+				0,					0,					1,					0,
+				5.51402e-17,					0.1,					-8.32667e-17,					1
+			]
+			,"mesh": 2
+			,"name": "鞍座中m-1"		}
+	],
+	"cameras": [
+		{
+			"type": "orthographic",
+			"orthographic" : {
+				"xmag": 1,
+				"ymag" : 1,
+				"zfar" : 100,
+				"znear" : 0.01
+			}
+		}
+	],
+	"meshes" : [
+		{
+			"primitives" : [
+				{
+					"attributes" : {
+					"POSITION" : 1,
+					"NORMAL" : 2,
+					"TEXCOORD_0" : 3
+					},
+					"indices" : 0,
+					"mode": 4,
+					"material" : 1
+					,"extensions": {
+					"KHR_draco_mesh_compression": {
+					"bufferView": 0,
+					"attributes" : {
+					"POSITION": 0,
+					"NORMAL" : 1,
+					"TEXCOORD_0" : 2
+					}
+					}
+					}
+				}
+			]
+		},
+		{
+			"primitives" : [
+				{
+					"attributes" : {
+					"POSITION" : 5,
+					"NORMAL" : 6,
+					"TEXCOORD_0" : 7
+					},
+					"indices" : 4,
+					"mode": 4,
+					"material" : 1
+					,"extensions": {
+					"KHR_draco_mesh_compression": {
+					"bufferView": 1,
+					"attributes" : {
+					"POSITION": 0,
+					"NORMAL" : 1,
+					"TEXCOORD_0" : 2
+					}
+					}
+					}
+				}
+			]
+		},
+		{
+			"primitives" : [
+				{
+					"attributes" : {
+					"POSITION" : 9,
+					"NORMAL" : 10,
+					"TEXCOORD_0" : 11
+					},
+					"indices" : 8,
+					"mode": 4,
+					"material" : 2
+					,"extensions": {
+					"KHR_draco_mesh_compression": {
+					"bufferView": 2,
+					"attributes" : {
+					"POSITION": 0,
+					"NORMAL" : 1,
+					"TEXCOORD_0" : 2
+					}
+					}
+					}
+				}
+			]
+		}
+	],
+	"accessors" : [
+			{
+				"componentType" : 5123
+				,"count" : 48
+				,"type" : "SCALAR"
+			},
+			{
+				"componentType" : 5126
+				,"count" : 30
+				,"type" : "VEC3"
+				,"min" : [-1.10000002e+00, 0.00000000e+00, -1.00000000e+00]
+				,"max" : [1.17549435e-38, 8.00000012e-01, 1.00000000e+00]
+			},
+			{
+				"componentType" : 5126
+				,"count" : 30
+				,"type" : "VEC3"
+			},
+			{
+				"componentType" : 5126
+				,"count" : 30
+				,"type" : "VEC2"
+			},
+			{
+				"componentType" : 5123
+				,"count" : 48
+				,"type" : "SCALAR"
+			},
+			{
+				"componentType" : 5126
+				,"count" : 30
+				,"type" : "VEC3"
+				,"min" : [-1.10000002e+00, 0.00000000e+00, -1.00000000e+00]
+				,"max" : [1.17549435e-38, 8.00000012e-01, 1.00000000e+00]
+			},
+			{
+				"componentType" : 5126
+				,"count" : 30
+				,"type" : "VEC3"
+			},
+			{
+				"componentType" : 5126
+				,"count" : 30
+				,"type" : "VEC2"
+			},
+			{
+				"componentType" : 5123
+				,"count" : 36
+				,"type" : "SCALAR"
+			},
+			{
+				"componentType" : 5126
+				,"count" : 24
+				,"type" : "VEC3"
+				,"min" : [-2.75000006e-01, -1.00000001e-01, -1.00000000e+00]
+				,"max" : [2.75000006e-01, 1.00000001e-01, 1.00000000e+00]
+			},
+			{
+				"componentType" : 5126
+				,"count" : 24
+				,"type" : "VEC3"
+			},
+			{
+				"componentType" : 5126
+				,"count" : 24
+				,"type" : "VEC2"
+			}
+	],
+	"materials": [
+			{
+				"pbrMetallicRoughness": {
+					"baseColorFactor": [
+						0.498039, 0.498039, 0.498039, 1
+					]
+					,"metallicFactor": 0
+					,"roughnessFactor": 1
+				}
+			},
+			{
+				"name": "cast iron"
+					,"normalTexture": {
+						"index": 0
+						,"scale": 0.3
+					}
+				,"pbrMetallicRoughness": {
+					"baseColorFactor": [
+						0.266667, 0.266667, 0.266667, 1
+					]
+					,"metallicFactor": 1
+					,"roughnessFactor": 0.12
+				}
+			},
+			{
+				"name": "cast iron-1"
+					,"normalTexture": {
+						"index": 0
+						,"scale": 0.3
+					}
+				,"pbrMetallicRoughness": {
+					"baseColorFactor": [
+						0.266667, 0.266667, 0.266667, 1
+					]
+					,"metallicFactor": 1
+					,"roughnessFactor": 0.12
+				}
+			}
+	],
+	"textures": [
+			{
+				"sampler": 0,
+				"source": 0,
+				"name": "n_cast.dds"
+			}
+	],
+	"images": [
+			{
+				"uri": "n_cast.dds"
+			}
+	],
+	"samplers": [
+			{
+				"magFilter": 9729,
+				"minFilter" : 9729,
+				"wrapS" : 10497,
+				"wrapT" : 10497,
+				"name": "DefaultSampler"
+			}
+	],
+	"bufferViews" : [
+			{
+				"buffer": 0
+				,"byteOffset" : 0
+				,"byteLength" : 304
+			},
+			{
+				"buffer": 0
+				,"byteOffset" : 304
+				,"byteLength" : 304
+			},
+			{
+				"buffer": 0
+				,"byteOffset" : 608
+				,"byteLength" : 256
+			}
+	],
+	"buffers" : [
+			{
+				"byteLength": 864
+				,"uri" : "data.bin"
+			}
+	]
+}
