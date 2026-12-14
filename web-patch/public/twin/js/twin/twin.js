@@ -1,3 +1,4 @@
+import { SLAB } from './scenario.js';
 /**
  * 数字孪生体（孪生侧）。
  *
@@ -37,7 +38,7 @@ export class DigitalTwin {
     if (!frame) return;
     const wallDt = this.lastIngestAt ? Math.max((receivedAt - this.lastIngestAt) / 1000, 0.001) : 0.1;
     // 优先用现场给出的仿真步长（加速仿真时保证温度/能耗演化与仿真时间一致）
-    const dt = frame.dtSim ? Math.min(frame.dtSim, 5) : wallDt;
+    const dt = frame.dtSim ?? wallDt;
     this.lastIngestAt = receivedAt;
     this.prevFrame = this.frame;
     this.frame = frame;
@@ -104,7 +105,8 @@ export class DigitalTwin {
     };
     const energy = codes.reduce((sum, c) => sum + (this.states.get(c)?.energy ?? 0), 0);
     const moves = frame.kpi?.moves ?? 0;
-    const energyPerTon = moves ? energy / (moves * 21.5) : 0;
+    const tons = frame.kpi?.movedTons ?? moves * SLAB.weight / 1000;
+    const energyPerTon = tons > 0 ? energy / tons : 0;
     return {
       t: frame.ts,
       ts: Date.now(),

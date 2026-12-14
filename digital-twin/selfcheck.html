@@ -45,7 +45,7 @@
         const { TwinScene } = await import('./js/twin/scene.js');
 
         const engine = new TwinEngine(SCENARIO);
-        for (let i = 0; i < 300; i += 1) engine.tick(0.8);
+        for (let i = 0; i < 1200; i += 1) engine.tick(0.8);
         const frame = engine.frame(Date.now());
         log(`物理引擎：${frame.cranes.map(c => `${c.code}(${c.stepName})`).join(' / ')}，完成 ${frame.kpi.moves} 次搬运`, 'ok');
 
@@ -54,8 +54,8 @@
         const s = twin.sample();
         log(`孪生体：振动 ${s.vibration.toFixed(2)} mm/s，温度 ${s.temperature.toFixed(1)} ℃，电流 ${s.current.toFixed(1)} A，残差 ${s.residual.toFixed(2)} %`, 'ok');
 
-        const base = predictCycle(engine.params, { dx: 60000, dy: 12000, dz: 5000, loadT: 21.5 });
-        const fast = predictCycle({ ...engine.params, vx: 3000 }, { dx: 60000, dy: 12000, dz: 5000, loadT: 21.5 });
+        const base = predictCycle(engine.params, { dx: 60000, dy: 12000, dz: 0, loadT: SCENARIO.slab.weight / 1000 });
+        const fast = predictCycle({ ...engine.params, vx: 1400 }, { dx: 60000, dy: 12000, dz: 0, loadT: SCENARIO.slab.weight / 1000 });
         log(`优化预测：节拍 ${base.cycleSec.toFixed(1)} s → ${fast.cycleSec.toFixed(1)} s`, 'ok');
 
         const scene = new TwinScene(document.getElementById('scene'));

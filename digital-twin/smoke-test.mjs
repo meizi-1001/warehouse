@@ -57,11 +57,11 @@ const s = engine.moveSamples.length
       dx: engine.moveSamples.reduce((a, m) => a + m.dx, 0) / engine.moveSamples.length,
       dy: engine.moveSamples.reduce((a, m) => a + m.dy, 0) / engine.moveSamples.length,
       dz: engine.moveSamples.reduce((a, m) => a + m.dz, 0) / engine.moveSamples.length,
-      loadT: 21.5,
+      loadT: SCENARIO.slab.weight / 1000,
     }
-  : { dx: 60000, dy: 12000, dz: 5000, loadT: 21.5 };
+  : { dx: 60000, dy: 12000, dz: 0, loadT: SCENARIO.slab.weight / 1000 };
 console.log('基准', JSON.stringify(predictCycle(engine.params, s)));
-console.log('提速后', JSON.stringify(predictCycle({ ...engine.params, vx: 3000 }, s)));
+console.log('提速后', JSON.stringify(predictCycle({ ...engine.params, vx: 1400 }, s)));
 console.log('参数项', OPTIMIZE_PARAMS.map(p => p.key).join(','));
 console.log('STEP_NAME', STEP_NAME.length);
 
@@ -70,7 +70,7 @@ if (!frames || !twin.history.length) {
   process.exit(1);
 }
 if (frame.kpi.moves < 1) {
-  console.error('❌ 冒烟测试失败：120 秒内未完成任何搬运，状态机可能卡住');
+  console.error('❌ 冒烟测试失败：960 仿真秒内未完成任何搬运，状态机可能卡住');
   process.exit(1);
 }
 console.log('✅ 冒烟测试通过');

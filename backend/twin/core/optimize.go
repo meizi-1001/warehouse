@@ -2,21 +2,20 @@ package core
 
 import "math"
 
-// 优化模型默认工况与参数（与 CCS 引擎常量一致，可由运行数据回归标定）。
+// 优化模型默认工况与参数（与内置仿真一致，可由运行数据回归标定）。
 const (
-	defVX           = 2000.0 // 大车 X 速度 mm/s
-	defVZ           = 1000.0 // 起升 Z 速度 mm/s
-	defVOpen        = 400.0  // 夹钳开合速度 mm/s
+	defVX           = 1200.0 // 大车 X 速度 mm/s
+	defVZ           = 150.0  // 起升 Z 速度 mm/s
+	defVOpen        = 100.0  // 夹钳开合速度 mm/s
 	defLift         = 5000.0 // 安全起升高度 mm
 	defPickupZ      = 300.0  // 抓取贴料高度 mm
 	defSafeDistance = 20000.0
-	defDwellGrip    = 1.2    // 夹紧驻留 s
-	defDwellRelease = 1.0    // 松开驻留 s
-	defYV           = 1500.0 // 小车 Y 速度 mm/s（暂无调参项，仅用于节拍预测）
+	defDwellGrip    = 2.0    // 夹紧驻留 s
+	defDwellRelease = 1.5    // 松开驻留 s
+	defYV           = 600.0  // 小车 Y 速度 mm/s
 	defDX           = 60000.0
 	defDY           = 12000.0
-	defDZ           = 5000.0
-	defLoadT        = 21.5
+	defLoadT        = 18.349
 	energyPrice     = 0.68   // 元/kWh
 	carbonFactor    = 0.5703 // kgCO₂/kWh
 )
@@ -87,9 +86,6 @@ func (s OptimizeSample) withDefaults() OptimizeSample {
 	if out.DZ < 0 {
 		out.DZ = 0
 	}
-	if out.DZ == 0 {
-		out.DZ = defDZ
-	}
 	if out.LoadT <= 0 {
 		out.LoadT = defLoadT
 	}
@@ -127,7 +123,7 @@ type OptimizePreviewDTO struct {
 //
 // 节拍模型（8 步状态机的时间累加）：
 //
-//	t = Δx/vx + Δy/vy + (2·(lift−pickupZ) + Δz)/vz + 夹钳开合时间 + 驻留时间 + 固定开销
+//	t = 2·max(Δx/vx, Δy/vy) + (4·(lift−pickupZ) + Δz)/vz + 夹钳开合时间 + 驻留时间 + 固定开销
 //
 // 能耗模型：搬运阶段平均功率 × 节拍。系数 kV/kL 需由实测电流回归标定（见 README 2.0 第 5 章）。
 func Preview(baseline, candidate OptimizeParams, sample OptimizeSample, measuredCycleSec float64) *OptimizePreviewDTO {
@@ -159,22 +155,17 @@ func Preview(baseline, candidate OptimizeParams, sample OptimizeSample, measured
 
 // predict 单次搬运的节拍/能耗预测。
 func predict(p OptimizeParams, s OptimizeSample) OptimizeResult {
-	vx := math.Max(p.VX, 200)
-	vy := math.Max(p.VY, 200)
-	vz := math.Max(p.VZ, 200)
+	// 缺少空钩行程时按与重钩等程估算。水平两轴并行，升降共四段。
+	height := math.Max(0, p.Lift-p.PickupZ)
+	travel := math.Max(s.DX/p.VX, s.DY/p.VY)
+	tZ := (4*height + s.DZ) / p.VZ
+	clamp := math.Abs(releaseOpening-gripOpening) / p.VOpen * 2
+	cycle := 2*travel + tZ + clamp + p.DwellGrip + p.DwellRelease + 3.2
 
-	tX := s.DX / vx
-	tY := s.DY / vy
-	tZ := (2*(p.Lift-p.PickupZ) + s.DZ) / vz
-	tClamp := math.Abs(releaseOpening-gripOpening) / math.Max(p.VOpen, 50) * 2
-	tDwell := p.DwellGrip + p.DwellRelease
-	overhead := 3.2 // 定位、信号交互、等待等固定开销
-
-	cycle := tX + tY + tZ + tClamp + tDwell + overhead
-
-	avgSpeed := (s.DX/tX + s.DY/tY + 2*(p.Lift-p.PickupZ)/tZ) / 4 / 1000 // m/s
-	power := pIdle + kV*avgSpeed + kL*s.LoadT*0.6
-	energy := power * cycle / 3600
+	travelKJ := (2*kV + kL*s.LoadT) * math.Hypot(s.DX, s.DY) / 1000
+	liftKJ := (10 + s.LoadT) * 9.81 * height / 850
+	energy := (pIdle*cycle + travelKJ + liftKJ) / 3600
+	power := energy * 3600 / cycle
 
 	return OptimizeResult{
 		CycleSec:      roundTo(cycle, 2),
@@ -188,8 +179,8 @@ func predict(p OptimizeParams, s OptimizeSample) OptimizeResult {
 
 // 夹钳开度常量（mm）。
 const (
-	gripOpening    = 100.0
-	releaseOpening = 2000.0
+	gripOpening    = 1250.0
+	releaseOpening = 1650.0
 )
 
 // pctChange 变化率（%）。

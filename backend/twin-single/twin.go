@@ -290,19 +290,19 @@ const (
 // 耦合模型系数（可用实测电流/温度回归标定，见 README-2.0 第 5.4 节）。
 const (
 	pIdle    = 3.0   // 空载待机功率 kW
-	kV       = 0.55  // 速度功率系数 kW/(m/s)
-	kL       = 1.2   // 载荷功率系数 kW/t
+	kV       = 12.0  // 水平运动阻力 kN
+	kL       = 0.25  // 单位载荷附加阻力 kN/t
 	cosPhi   = 0.85  // 功率因数
 	voltage  = 380.0 // 线电压 V
 	ambient  = 32.0  // 环境温度 ℃
-	tempP    = 1.3   // 功率→温升
+	tempP    = 0.8   // 功率→温升
 	tempV2   = 0.8   // 速度平方→温升
-	tempTau  = 45.0  // 温升时间常数 s
+	tempTau  = 600.0 // 温升时间常数 s
 	vibBase  = 1.2   // 基础振动 mm/s
 	vibV     = 0.8   // 速度→振动
 	vibLoad  = 0.05  // 载荷→振动
-	gripOpen = 100.0 // 夹紧开度 mm
-	relOpen  = 2000.0
+	gripOpen = 1250.0 // 夹紧开度 mm
+	relOpen  = 1650.0
 )
 
 // measure 由运动学量推算物理量（机械—电气—热—振动耦合），并累积能耗。
@@ -316,11 +316,9 @@ func measure(code string, tags map[string]string, loadWeight int, st *craneRunti
 	if tags[plc.SuffixLoaded] == "true" {
 		loadT = float64(loadWeight) / 1000
 	}
-	idle := 1.0
-	if speed < 0.01 {
-		idle = 0.35
-	}
-	power := pIdle*idle + kV*speed + kL*loadT*math.Max(idle, 0.15)
+	travel := math.Hypot(vx, vy) / 1000
+	hoist := math.Max(0, vz) / 1000
+	power := pIdle + (kV+kL*loadT)*travel + (5+loadT)*9.81*hoist/0.85
 	current := power * 1000 / (math.Sqrt(3) * voltage * cosPhi)
 	vibration := vibBase + vibV*speed + vibLoad*loadT
 
@@ -819,7 +817,7 @@ func buildKPI(db *gorm.DB, craneCount, busy int) (KPIDTO, error) {
 		kpi.Utilization = round(float64(busy)/float64(craneCount)*100, 1)
 	}
 	if kpi.AvgCycleSec > 0 {
-		kpi.Throughput = round((3600/kpi.AvgCycleSec)*21.5*float64(craneCount)*(kpi.Utilization/100), 1)
+		kpi.Throughput = round((3600/kpi.AvgCycleSec)*18.349*float64(craneCount)*(kpi.Utilization/100), 1)
 	}
 	return kpi, nil
 }
@@ -1001,9 +999,9 @@ func (p OptimizeParams) norm() OptimizeParams {
 		return v
 	}
 	return OptimizeParams{
-		VX: def(p.VX, 2000), VY: def(p.VY, 1500), VZ: def(p.VZ, 1000),
-		VOpen: def(p.VOpen, 400), Lift: def(p.Lift, 5000), PickupZ: def(p.PickupZ, 300),
-		SafeDistance: def(p.SafeDistance, 20000), DwellGrip: def(p.DwellGrip, 1.2), DwellRelease: def(p.DwellRelease, 1.0),
+		VX: def(p.VX, 1200), VY: def(p.VY, 600), VZ: def(p.VZ, 150),
+		VOpen: def(p.VOpen, 100), Lift: def(p.Lift, 5000), PickupZ: def(p.PickupZ, 300),
+		SafeDistance: def(p.SafeDistance, 20000), DwellGrip: def(p.DwellGrip, 2), DwellRelease: def(p.DwellRelease, 1.5),
 	}
 }
 
@@ -1015,25 +1013,28 @@ func (s OptimizeSample) norm() OptimizeSample {
 	if s.DY <= 0 {
 		s.DY = 12000
 	}
-	if s.DZ <= 0 {
-		s.DZ = 5000
+	if s.DZ < 0 {
+		s.DZ = 0
 	}
 	if s.LoadT <= 0 {
-		s.LoadT = 21.5
+		s.LoadT = 18.349
 	}
 	return s
 }
 
 // predict 单次搬运预测。
 func predict(p OptimizeParams, s OptimizeSample) OptimizeResult {
-	tX := s.DX / math.Max(p.VX, 200)
-	tY := s.DY / math.Max(p.VY, 200)
-	tZ := (2*(p.Lift-p.PickupZ) + s.DZ) / math.Max(p.VZ, 200)
-	cycle := tX + tY + tZ + math.Abs(relOpen-gripOpen)/math.Max(p.VOpen, 50)*2 + p.DwellGrip + p.DwellRelease + 3.2
+	// 缺少空钩行程时按与重钩等程估算。水平两轴并行，升降共四段。
+	height := math.Max(0, p.Lift-p.PickupZ)
+	travel := math.Max(s.DX/p.VX, s.DY/p.VY)
+	tZ := (4*height + s.DZ) / p.VZ
+	clamp := math.Abs(relOpen-gripOpen) / p.VOpen * 2
+	cycle := 2*travel + tZ + clamp + p.DwellGrip + p.DwellRelease + 3.2
 
-	avgSpeed := (s.DX/tX + s.DY/tY + 2*(p.Lift-p.PickupZ)/tZ) / 4 / 1000
-	power := pIdle + kV*avgSpeed + kL*s.LoadT*0.6
-	energy := power * cycle / 3600
+	travelKJ := (2*kV + kL*s.LoadT) * math.Hypot(s.DX, s.DY) / 1000
+	liftKJ := (10 + s.LoadT) * 9.81 * height / 850
+	energy := (pIdle*cycle + travelKJ + liftKJ) / 3600
+	power := energy * 3600 / cycle
 
 	return OptimizeResult{
 		CycleSec:      round(cycle, 2),
@@ -1213,7 +1214,7 @@ func pickBay(db *gorm.DB, bayID *uint) (*bayDB.Bay, error) {
 
 // slabDefault 从既有材料反推默认板坯规格。
 func slabDefault(mats []materialDB.Material) SlabDefaultDTO {
-	out := SlabDefaultDTO{Width: 1250, Length: 8500, Thickness: 220, Weight: 21500}
+	out := SlabDefaultDTO{Width: 1250, Length: 8500, Thickness: 220, Weight: 18349}
 	for i := range mats {
 		m := &mats[i]
 		if m.Width != nil && m.Length != nil && m.Thickness != nil {

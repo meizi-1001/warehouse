@@ -20,14 +20,14 @@ import (
 
 const (
 	pIdle    = 3.0   // 空载待机功率 kW
-	kV       = 0.55  // 速度功率系数 kW/(m/s)
-	kL       = 1.2   // 载荷功率系数 kW/t
+	kV       = 12.0  // 水平运动阻力 kN
+	kL       = 0.25  // 单位载荷附加阻力 kN/t
 	cosPhi   = 0.85  // 功率因数
 	voltage  = 380.0 // 线电压 V
 	ambient  = 32.0  // 环境温度 ℃
-	tempP    = 1.3   // 功率→温升系数
+	tempP    = 0.8   // 功率→温升系数
 	tempV2   = 0.8   // 速度平方→温升系数
-	tempTau  = 45.0  // 温升一阶惯性时间常数 s
+	tempTau  = 600.0 // 温升一阶惯性时间常数 s
 	vibBase  = 1.2   // 基础振动 mm/s
 	vibV     = 0.8   // 速度→振动系数
 	vibLoad  = 0.05  // 载荷→振动系数
@@ -201,11 +201,9 @@ func measure(code string, tags map[string]string, loadWeight int, temp float64, 
 		loadT = float64(loadWeight) / 1000
 	}
 
-	idle := 1.0
-	if speed < 0.01 {
-		idle = 0.35
-	}
-	powerKw := pIdle*idle + kV*speed + kL*loadT*math.Max(idle, 0.15)
+	travel := math.Hypot(vx, vy) / 1000
+	hoist := math.Max(0, vz) / 1000
+	powerKw := pIdle + (kV+kL*loadT)*travel + (5+loadT)*9.81*hoist/0.85
 	current := powerKw * 1000 / (math.Sqrt(3) * voltage * cosPhi)
 	vibration := vibBase + vibV*speed + vibLoad*loadT
 

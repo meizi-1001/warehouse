@@ -1,3 +1,4 @@
+import { SLAB } from '../twin/scenario.js';
 /**
  * 驾驶舱 UI 层：负责把孪生体状态渲染成人能读的仪表盘，并把人的操作转成孪生体动作。
  * 与 three.js 场景解耦（场景只负责几何与动画），方便后续整体搬进 Vue 页面。
@@ -157,8 +158,8 @@ export class CockpitUI {
     });
 
     document.getElementById('btn-adopt').addEventListener('click', () => {
-      this.onAdopt?.({ ...this.draft });
-      this.toast('ok', '参数已下发至物理实体（引擎）');
+      if (this.onAdopt?.({ ...this.draft }) === false) return;
+      this.toast('ok', '仿真参数已更新');
     });
     document.getElementById('btn-reset-opt').addEventListener('click', () => {
       this.draft = { ...this.engine.params };
@@ -178,10 +179,10 @@ export class CockpitUI {
   sample() {
     const list = (this.engine.moveSamples ?? []).slice(-12);
     if (!list.length) {
-      return { dx: 60000, dy: 12000, dz: 5000, loadT: 21.5 };
+      return { dx: 60000, dy: 12000, dz: 0, loadT: SLAB.weight / 1000 };
     }
     const avg = key => list.reduce((s, m) => s + m[key], 0) / list.length;
-    return { dx: avg('dx'), dy: avg('dy'), dz: avg('dz'), loadT: avg('loadT') };
+    return { emptyX: avg('emptyX'), emptyY: avg('emptyY'), dx: avg('dx'), dy: avg('dy'), dz: avg('dz'), loadT: avg('loadT') };
   }
 
   renderOptimizePreview() {
@@ -194,7 +195,7 @@ export class CockpitUI {
       const sign = d > 0.5 ? '+' : '';
       return `<span class="delta ${cls}">${sign}${d.toFixed(1)}%</span>`;
     };
-    const energyPerTon = c => (c.energyKwh / Math.max(sample.loadT, 1)) * 1000;
+    const energyPerTon = c => (c.energyKwh / Math.max(sample.loadT, 1));
     document.getElementById('opt-compare').innerHTML = `
       <div class="line"><span>预期平均节拍</span><b>${base.cycleSec.toFixed(1)} s → ${next.cycleSec.toFixed(1)} s ${delta(base.cycleSec, next.cycleSec)}</b></div>
       <div class="line"><span>单次搬运能耗</span><b>${base.energyKwh.toFixed(2)} → ${next.energyKwh.toFixed(2)} kWh ${delta(base.energyKwh, next.energyKwh)}</b></div>
@@ -250,6 +251,15 @@ export class CockpitUI {
     const twin = this.twin;
     const derived = twin.derived ?? {};
 
+    const spacing = document.getElementById('crane-spacing');
+    const kpi = frame.kpi;
+    spacing.hidden = !Number.isFinite(kpi?.gap);
+    if (!spacing.hidden) {
+      const meters = mm => (mm / 1000).toFixed(2);
+      spacing.textContent = `中心距 ${meters(kpi.gap)} m · 动态阈值 ${meters(kpi.brakingDistance)} m · 避让 ${kpi.avoidances} 次`;
+      spacing.style.color = frame.cranes.some(c => c.avoidance) ? '#fbbf24' : '';
+    }
+
     // 行车卡片
     (frame.cranes ?? []).forEach(c => {
       const el = this.craneEls.get(c.code);
@@ -259,7 +269,8 @@ export class CockpitUI {
       el.z.textContent = c.z;
       el.w.textContent = c.opening;
       const busy = !!c.order;
-      el.state.textContent = busy ? c.stepName : '待命';
+      el.state.textContent = c.avoidance ?? (busy ? c.stepName : '待命');
+      el.state.style.color = c.avoidance ? '#fbbf24' : '';
       el.state.className = `cc-state ${busy ? 'busy' : 'idle'}`;
       el.pulse.className = `pulse ${busy ? 'busy' : ''}`;
       el.order.textContent = busy

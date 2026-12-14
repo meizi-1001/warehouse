@@ -403,7 +403,7 @@ func buildKPI(conn *gorm.DB, craneCount, busy int) (KPIDTO, error) {
 		kpi.Utilization = math.Round(float64(busy)/float64(craneCount)*1000) / 10
 	}
 	if kpi.AvgCycleSec > 0 {
-		kpi.Throughput = math.Round((3600/kpi.AvgCycleSec)*21.5*float64(craneCount)*(kpi.Utilization/100)*10) / 10
+		kpi.Throughput = math.Round((3600/kpi.AvgCycleSec)*18.349*float64(craneCount)*(kpi.Utilization/100)*10) / 10
 	}
 	return kpi, nil
 }
@@ -451,7 +451,7 @@ func craneCodeFromVirtual(locationCode string) (string, bool) {
 
 // slabDefaults 从既有材料反推默认板坯规格，供前端渲染缺省尺寸。
 func slabDefaults(mats []materialDB.Material) SlabDefaultDTO {
-	out := SlabDefaultDTO{Width: 1250, Length: 8500, Thickness: 220, Weight: 21500}
+	out := SlabDefaultDTO{Width: 1250, Length: 8500, Thickness: 220, Weight: 18349}
 	for i := range mats {
 		m := &mats[i]
 		if m.Width != nil && m.Length != nil && m.Thickness != nil {

@@ -8,33 +8,38 @@
  *   再叠加设备健康度 wear（轴承磨损/轨道不平顺等退化因素），构成
  *   「机械—电气—热—振动」四学科耦合的孪生体物理层。
  *
- * 二、参数（可标定）
- *   P_idle  空载待机功率 kW
- *   k_v     速度功率系数 kW/(m/s)
- *   k_l     载荷功率系数 kW/t
- *   k_wear  磨损对振动/温升的放大系数
- * 现场标定时用实测电流反解 k_v / k_l，即「基于运行数据的设计迭代」第一步。
+ * 默认系数为工程估算，实际值需结合设备曲线和分轴电流标定。
  */
+import { SLAB } from './scenario.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /** 默认标定参数（可由运行数据回归得到，见 README 2.0 第 5 章）。 */
 export const PHYSICS = {
   P_idle: 3.0,
-  k_v: 0.55,
-  k_l: 1.2,
+  k_v: 12,
+  k_l: 0.25,
   cosPhi: 0.85,
   voltage: 380,
   ambientTemp: 32,
   vibBase: 1.2,
   vibV: 0.8,
   vibLoad: 0.05,
-  tempP: 1.3,
+  tempP: 0.8,
   tempV2: 0.8,
-  tempTau: 45, // 温度一阶惯性时间常数 s
+  tempTau: 600, // 温度一阶惯性时间常数 s
   energyPrice: 0.68, // 元/kWh（经济性评价）
   carbonFactor: 0.5703, // kgCO₂/kWh
 };
+
+// 水平机构按行程估算阻力功，起升按 5 t 吊具、85% 效率估算。下降耗散制动，忽略回馈。
+export function drivePower(crane, wear = 0) {
+  const load = crane.loaded ? (crane.loadWeight ?? 0) / 1000 : 0;
+  const travel = Math.hypot(crane.vx, crane.vy) / 1000;
+  const hoist = Math.max(0, crane.vz) / 1000;
+  return PHYSICS.P_idle + (PHYSICS.k_v + PHYSICS.k_l * load) * travel +
+    (5 + load) * 9.81 * hoist / 0.85 + 2.5 * wear;
+}
 
 /** 三相电流（A）：由功率反解。 */
 export function currentFromPower(powerKw) {
@@ -55,8 +60,7 @@ export function measureSensors(crane, state, dt) {
   const wear = clamp(state.wear ?? 0, 0, 1);
 
   // 1) 电功率 → 电流（电气维度）
-  const idleFactor = speed < 0.01 ? 0.35 : 1;
-  const powerKw = p.P_idle * idleFactor + p.k_v * speed + p.k_l * loadT * (speed > 0.01 ? 1 : 0.15) + wear * 2.5;
+  const powerKw = drivePower(crane, wear);
   const current = currentFromPower(powerKw);
 
   // 2) 振动（机械维度）：速度、载荷、磨损共同作用
@@ -67,7 +71,7 @@ export function measureSensors(crane, state, dt) {
   state.temp = (state.temp ?? p.ambientTemp) + (target - state.temp) * clamp(dt / p.tempTau, 0, 1);
 
   // 4) 能耗累积
-  state.energy = (state.energy ?? 0) + (powerKw * dt) / 3600;
+  state.energy = crane.energyKwh ?? ((state.energy ?? 0) + (powerKw * dt) / 3600);
 
   // 5) 健康度：振动与温度越界扣分（ISO 10816 参照 4.5 mm/s / 75 ℃ 预警）
   const vibPenalty = Math.max(0, vibration - 4.5) * 9;
@@ -101,7 +105,7 @@ export function predictSensors(crane, state) {
   const loadT = crane.loaded ? (crane.loadWeight || 0) / 1000 : 0;
   const wear = clamp(state.wear ?? 0, 0, 1);
   const vibration = p.vibBase + p.vibV * speed + p.vibLoad * loadT + wear * 4.2;
-  const powerKw = p.P_idle * (speed < 0.01 ? 0.35 : 1) + p.k_v * speed + p.k_l * loadT * (speed > 0.01 ? 1 : 0.15) + wear * 2.5;
+  const powerKw = drivePower(crane, wear);
   return { vibration, powerKw, current: currentFromPower(powerKw) };
 }
 
@@ -110,25 +114,24 @@ export function predictSensors(crane, state) {
  * 这是「孪生体—优化器—物理实体」闭环里的预测环节，不需要真的跑一遍仿真。
  */
 export function predictCycle(params, sample) {
-  const dx = sample?.dx ?? 40000; // mm
+  const dx = sample?.dx ?? 60000;
   const dy = sample?.dy ?? 12000;
-  const dz = sample?.dz ?? 5000;
-  const vx = Math.max(params.vx, 200);
-  const vy = Math.max(params.vy, 200);
-  const vz = Math.max(params.vz, 200);
+  const emptyX = sample?.emptyX ?? dx;
+  const emptyY = sample?.emptyY ?? dy;
+  const load = sample?.loadT ?? SLAB.weight / 1000;
+  const travelTime = (x, y) => Math.max(x / params.vx, y / params.vy);
+  const height = Math.max(0, params.lift - params.pickupZ);
+  const tZ = (4 * height + Math.abs(sample?.dz ?? 0)) / params.vz;
+  const tClamp = 2 * Math.abs(params.releaseOpening - params.gripOpening) / params.vOpen;
+  const cycleSec = travelTime(emptyX, emptyY) + travelTime(dx, dy) + tZ + tClamp +
+    params.dwellGrip + params.dwellRelease + 3.2;
 
-  const tX = dx / vx;
-  const tY = dy / vy;
-  const tZ = (2 * (params.lift - params.pickupZ) + dz) / vz;
-  const tClamp = (Math.abs(params.releaseOpening - params.gripOpening) / params.vOpen) * 2;
-  const tDwell = params.dwellGrip + params.dwellRelease;
-  const overhead = 3.2; // 定位、等待、信号交互等固定开销 s
-  const cycleSec = tX + tY + tZ + tClamp + tDwell + overhead;
-
-  // 能耗：搬运阶段的平均功率 × 时间（含空钩回程）
-  const avgSpeed = (dx / tX + dy / tY + 2 * (params.lift - params.pickupZ) / tZ) / 4 / 1000;
-  const powerKw = PHYSICS.P_idle + PHYSICS.k_v * avgSpeed + PHYSICS.k_l * (sample?.loadT ?? 21.5) * 0.6;
-  const energyKwh = (powerKw * cycleSec) / 3600;
+  // kW·s = kJ，行程与高度从 mm 转为 m。单车无避让基准。
+  const travelKJ = (PHYSICS.k_v * Math.hypot(emptyX, emptyY) +
+    (PHYSICS.k_v + PHYSICS.k_l * load) * Math.hypot(dx, dy)) / 1000;
+  const liftKJ = (10 + load) * 9.81 * height / 850;
+  const energyKwh = (PHYSICS.P_idle * cycleSec + travelKJ + liftKJ) / 3600;
+  const powerKw = energyKwh * 3600 / cycleSec;
 
   return {
     cycleSec,
@@ -136,15 +139,16 @@ export function predictCycle(params, sample) {
     energyKwh,
     energyCost: energyKwh * PHYSICS.energyPrice,
     carbonKg: energyKwh * PHYSICS.carbonFactor,
-    throughputTPH: cycleSec > 0 ? ((sample?.loadT ?? 21.5) * 3600) / cycleSec / 5 : 0, // 5 台并行折算
+    throughputTPH: load * 3600 / cycleSec,
   };
 }
 
 /** 参数表：给 UI 生成滑块与说明。 */
 export const OPTIMIZE_PARAMS = [
-  { key: 'vx', label: '大车 X 速度', unit: 'mm/s', min: 800, max: 3200, step: 50 },
-  { key: 'vz', label: '起升 Z 速度', unit: 'mm/s', min: 400, max: 2000, step: 50 },
+  { key: 'vx', label: '大车 X 速度', unit: 'mm/s', min: 300, max: 1400, step: 50 },
+  { key: 'vy', label: '小车 Y 速度', unit: 'mm/s', min: 100, max: 630, step: 10 },
+  { key: 'vz', label: '起升 Z 速度', unit: 'mm/s', min: 50, max: 155, step: 5 },
   { key: 'lift', label: '安全起升高度', unit: 'mm', min: 2000, max: 9000, step: 250 },
-  { key: 'vOpen', label: '夹钳开合速度', unit: 'mm/s', min: 100, max: 800, step: 20 },
-  { key: 'safeDistance', label: '避让安全距离', unit: 'mm', min: 8000, max: 30000, step: 1000 },
+  { key: 'vOpen', label: '夹钳开合速度', unit: 'mm/s', min: 50, max: 150, step: 10 },
+  { key: 'safeDistance', label: '避让安全距离', unit: 'mm', min: 15000, max: 30000, step: 1000 },
 ];

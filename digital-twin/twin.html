@@ -77,6 +77,7 @@
               <h3>实时映射 <em>设备层 · 毫秒级</em></h3>
               <span class="badge" id="crane-count">--</span>
             </header>
+            <p class="tip" id="crane-spacing" hidden></p>
             <div class="crane-list" id="crane-list"></div>
           </section>
 
@@ -101,7 +102,7 @@
               <button type="button" class="btn primary" id="btn-adopt">采纳参数并下发</button>
               <button type="button" class="btn ghost" id="btn-reset-opt">恢复默认</button>
             </div>
-            <p class="tip">调参后孪生体在线预测节拍与能耗；采纳即写回仿真引擎，等价于向 PLC 下发新参数。</p>
+            <p class="tip">预测单车无等待节拍和能耗。采纳参数仅作用于内置仿真。</p>
           </section>
 
           <section class="card" id="card-sensor-io">

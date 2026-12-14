@@ -33,12 +33,16 @@ const twin = new DigitalTwin({
   wearOf: code => state.wear.get(code) ?? 0,
 });
 const engine = new TwinEngine(SCENARIO);
+engine.wearOf = code => state.wear.get(code) ?? 0;
 const scene = new TwinScene(document.getElementById('scene'));
 const ui = new CockpitUI({
   twin,
   engine,
   onAdopt: params => {
-    engine.updateParams(params);
+    if (!engine.updateParams(params)) {
+      ui.toast('warn', '当前车位或任务与新间距冲突，请在任务结束后重试');
+      return false;
+    }
     ui.draft = { ...engine.params };
     ui.renderOptimizePreview();
     twin.pushEvent('ok', `孪生体下发参数：X ${params.vx} mm/s，起升 ${params.vz} mm/s，安全起升 ${params.lift} mm`);

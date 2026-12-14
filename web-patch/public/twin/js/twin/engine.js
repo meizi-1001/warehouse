@@ -1,3 +1,4 @@
+import { drivePower } from './physics.js';
 /**
  * 物理实体侧仿真内核（对应真实系统中的「PLC + CCS 引擎」）。
  *
@@ -6,12 +7,11 @@
  * - 它产出的遥测帧（frame）代表真实设备上报的现场数据，孪生体侧（twin.js）只允许读取、不允许直接改状态；
  * - 孪生体要改现场只能走 createOrder / updateParams（相当于下发指令到 WMS/PLC），与真实系统一致。
  *
- * 运动学、状态机常量全部照抄 mini-wms：
- * - 5 轴速度：X 2000 / Y 1500 / Z 1000 mm/s，开度 400 mm/s；
+ * 35 t 级板坯夹钳桥机仿真，参数依据与假设见 README.md。
  * - 8 步：0 空钩到起吊位 → 1 空钩下降 → 2 夹紧 → 3 重钩上升 → 4 重钩到落位 → 5 重钩下降 → 6 松开 → 7 空钩起升。
  */
 
-import { SCENARIO, initialMaterials } from './scenario.js';
+import { SCENARIO, SLAB, initialMaterials } from './scenario.js';
 
 /** 8 步状态机名称（与 docs/wms-business-rules.md 一致）。 */
 export const STEP_NAME = [
@@ -25,21 +25,23 @@ export const STEP_NAME = [
   '空钩起升',
 ];
 
-/** 默认物理参数：与 CCS 引擎常量对齐，可被孪生体的「迭代优化」回调修改。 */
+/** 运动单位 mm、s。制动参数仅用于数字孪生。 */
 export const DEFAULT_PARAMS = {
-  vx: 2000, // 大车 X 速度 mm/s
-  vy: 1500, // 小车 Y 速度 mm/s
-  vz: 1000, // 起升 Z 速度 mm/s
-  vOpen: 400, // 夹钳开度速度 mm/s
-  lift: 5000, // 安全起升高度 mm
-  pickupZ: 300, // 抓取/落位时的钩头贴料高度 mm
-  safeDistance: 20000, // 相邻行车避让安全距离 mm
-  gripOpening: 100, // 夹紧开度
-  releaseOpening: 2000, // 松开开度
-  dwellGrip: 1.2, // 夹紧驻留 s
-  dwellRelease: 1.0, // 松开驻留 s
-  arrivalTolerance: 20, // 到位判定 mm
-  intervalSec: 6, // 新指令生成节拍 s
+  vx: 1200,
+  vy: 600,
+  vz: 150,
+  vOpen: 100,
+  lift: 5000,
+  pickupZ: 300,
+  safeDistance: 20000,
+  acceleration: 300, // 大车加减速度 mm/s²
+  reactionSec: 0.5,
+  gripOpening: SLAB.width,
+  releaseOpening: 1650,
+  dwellGrip: 2,
+  dwellRelease: 1.5,
+  arrivalTolerance: 10,
+  intervalSec: 90,
 };
 
 const ORDER_TYPE = { INBOUND: '入库', OUTBOUND: '出库', TRANSFER: '倒垛' };
@@ -59,8 +61,13 @@ function makeRandom(seed = 20260813) {
 export class TwinEngine {
   constructor(warehouse = SCENARIO, params = {}) {
     this.warehouse = warehouse;
-    this.params = { ...DEFAULT_PARAMS, ...params };
+    const safeDistance = Math.max(...warehouse.cranes.map(c => c.safeDistance ?? DEFAULT_PARAMS.safeDistance), 0) || DEFAULT_PARAMS.safeDistance;
+    this.params = { ...DEFAULT_PARAMS, safeDistance, ...params };
+    const clearance = warehouse.structure?.endClearance ?? 0;
+    this.minX = warehouse.bay.xStart + clearance;
+    this.maxX = warehouse.bay.xEnd - clearance;
     this.random = makeRandom();
+    this.linkRandom = makeRandom(1024);
 
     this.simNow = 0; // 仿真时钟（毫秒）
     this.seq = 0;
@@ -70,10 +77,11 @@ export class TwinEngine {
     this.orders = [];
     this.events = [];
     this.pendingEvents = [];
-    this.orderTimer = 0;
+    this.orderTimer = this.params.intervalSec;
     this.moveSamples = []; // 最近搬运样本（供孪生体做参数优化的工况输入）
     this.stats = {
       moves: 0,
+      movedKg: 0,
       cycleMs: 0,
       spawned: 0,
       shipped: 0,
@@ -85,14 +93,14 @@ export class TwinEngine {
     this.cranes = warehouse.cranes.map(c => ({
       code: c.code,
       sequence: c.sequence,
-      safeDistance: c.safeDistance ?? this.params.safeDistance,
+      safeDistance: this.params.safeDistance,
       x: c.initialX ?? 0,
       y: c.initialY ?? 15000,
-      z: 0,
+      z: this.params.lift,
       vx: 0,
       vy: 0,
       vz: 0,
-      opening: 0,
+      opening: this.params.releaseOpening,
       rotation: 0,
       loaded: false,
       order: null,
@@ -100,8 +108,10 @@ export class TwinEngine {
       dwell: 0, // 驻留倒计时 s
       since: 0, // 本步开始时刻
       waiting: false,
+      avoidance: null,
       loadWeight: 0,
-    }));
+      energyKwh: 0,
+    })).sort((a, b) => a.sequence - b.sequence);
 
     this.occupied = new Set(this.materials.map(m => m.locationCode).filter(Boolean));
     this.log('info', `库区就绪：${warehouse.slots.length} 个库位，${this.cranes.length} 部行车，初始库存 ${this.materials.length} 块`);
@@ -118,7 +128,27 @@ export class TwinEngine {
   /** 孪生体 → 物理实体：下发参数（体现「设计迭代优化回写现场」）。 */
   updateParams(patch) {
     const before = { ...this.params };
-    this.params = { ...this.params, ...patch };
+    const next = { ...before, ...patch };
+    if (![next.safeDistance, next.vx, next.vy, next.vz, next.vOpen, next.acceleration, next.lift]
+      .every(value => Number.isFinite(value) && value > 0) ||
+      !Number.isFinite(next.reactionSec) || next.reactionSec < 0 ||
+      next.safeDistance > this.maxX - this.minX || next.lift <= next.pickupZ) {
+      this.log('warn', '仿真参数超出可用范围');
+      return false;
+    }
+    const [left, right] = this.cranes;
+    if (right && next.safeDistance > before.safeDistance) {
+      const gap = next.safeDistance;
+      const incompatible = right.x - left.x < gap ||
+        this.orders.some(o => o.status !== '已完成' &&
+          !this.cranes.some(c => (!o.craneCode || c.code === o.craneCode) && this.reachable(c, o, gap))) ||
+        (left.order && right.order && this.routeEdge(right) - this.routeEdge(left) < gap);
+      if (incompatible) {
+        this.log('warn', '新间距与当前车位或已排任务冲突，本次参数未采纳');
+        return false;
+      }
+    }
+    this.params = next;
     this.cranes.forEach(c => {
       c.safeDistance = this.params.safeDistance;
     });
@@ -126,10 +156,15 @@ export class TwinEngine {
       .filter(k => before[k] !== this.params[k])
       .map(k => `${k}: ${before[k]} → ${this.params[k]}`);
     if (changed.length) this.log('ok', `参数下发：${changed.join('，')}`);
+    return true;
   }
 
   /** 孪生体 → 物理实体：创建吊运指令（入库/出库/倒垛）。 */
   createOrder({ type = 'INBOUND', materialId = null, from = null, to = null, priority = 5 } = {}) {
+    if (!this.cranes.some(c => this.reachable(c, { from, to }))) {
+      this.log('warn', '取放点超出同车可达区，需安排中转');
+      return null;
+    }
     const order = {
       id: this.nextOrderId,
       type,
@@ -150,14 +185,15 @@ export class TwinEngine {
   }
 
   /** 找空闲库位（避开已占用与正在作业的目标）。 */
-  freeSlot() {
+  freeSlot(from) {
     const busy = new Set(
       this.orders
         .filter(o => o.status !== '已完成')
         .map(o => o.to?.code)
         .filter(Boolean),
     );
-    const free = this.warehouse.slots.filter(s => !this.occupied.has(s.code) && !busy.has(s.code));
+    const free = this.warehouse.slots.filter(s => !this.occupied.has(s.code) && !busy.has(s.code) &&
+      this.cranes.some(c => this.reachable(c, { from, to: s })));
     if (!free.length) return null;
     return free[Math.floor(this.random() * free.length)];
   }
@@ -175,9 +211,13 @@ export class TwinEngine {
     const outlet = this.warehouse.ports.find(p => p.kind === 'outlet');
     const roll = this.random();
 
-    if (roll < 0.55 || !this.materials.length) {
+    const reserved = new Set(this.orders.filter(o => o.status !== '已完成').map(o => o.materialId));
+    const inletBusy = this.materials.some(m => m.locationCode === inlet.code);
+    const stockRatio = this.occupied.size / Math.max(1, this.warehouse.slots.length);
+    const inboundShare = Math.max(0.15, Math.min(0.8, 0.95 - stockRatio));
+    if (!inletBusy && (roll < inboundShare || !this.materials.length)) {
       // 入库：料口生成新板坯，搬进随机空库位
-      const slot = this.freeSlot();
+      const slot = this.freeSlot(inlet);
       if (!slot) return;
       const grade = ['DC01', 'DC03', 'Q235B', 'SPHC'][Math.floor(this.random() * 4)];
       const material = {
@@ -185,10 +225,10 @@ export class TwinEngine {
         code: `SLAB-${1000 + this.nextMaterialId}`,
         status: '待入库',
         steelGrade: grade,
-        weight: this.warehouse.slab?.weight ?? 21500,
-        width: this.warehouse.slab?.width ?? 1250,
-        length: this.warehouse.slab?.length ?? 8500,
-        thickness: this.warehouse.slab?.thickness ?? 220,
+        weight: this.warehouse.slab?.weight ?? SLAB.weight,
+        width: this.warehouse.slab?.width ?? SLAB.width,
+        length: this.warehouse.slab?.length ?? SLAB.length,
+        thickness: this.warehouse.slab?.thickness ?? SLAB.thickness,
         locationCode: inlet.code,
         x: inlet.x,
         y: inlet.y,
@@ -208,7 +248,9 @@ export class TwinEngine {
       return;
     }
 
-    const onSlot = this.materials.filter(m => m.status === '库存' && m.locationCode);
+    if (inletBusy && roll < inboundShare) return;
+    const onSlot = this.materials.filter(m => m.status === '库存' && m.locationCode && !reserved.has(m.id) &&
+      (roll >= 0.85 || this.cranes.some(c => this.reachable(c, { from: m, to: outlet }))));
     if (!onSlot.length) return;
     const target = onSlot[Math.floor(this.random() * onSlot.length)];
 
@@ -223,7 +265,7 @@ export class TwinEngine {
       });
     } else {
       // 倒垛：库位之间搬移
-      const slot = this.freeSlot();
+      const slot = this.freeSlot(target);
       if (!slot) return;
       this.createOrder({
         type: 'TRANSFER',
@@ -235,38 +277,102 @@ export class TwinEngine {
     }
   }
 
-  /** 为空闲行车指派指令（含简单避让：目标落在邻车安全距离内则等待）。 */
+  // 左车不能占用右车的端部停车区，反之亦然。
+  reachable(crane, order, gap = this.params.safeDistance) {
+    const min = this.minX + (crane === this.cranes[0] ? 0 : gap);
+    const max = this.maxX - (crane === this.cranes.at(-1) ? 0 : gap);
+    return [order.from, order.to].every(point => point?.x >= min && point.x <= max);
+  }
+
+  // 只预约尚未走完的区间，取料后释放身后的轨道。
+  routeEdge(crane, order = crane.order) {
+    const points = [crane.x, order.to.x];
+    if (order !== crane.order || crane.step < 4) points.push(order.from.x);
+    return crane === this.cranes[0] ? Math.max(...points) : Math.min(...points);
+  }
+
   assignOrders() {
-    for (const crane of this.cranes) {
-      if (crane.order) continue;
-      const candidates = this.orders
-        .filter(o => o.status === '待执行')
-        .sort((a, b) => b.priority - a.priority || a.id - b.id);
-
-      const chosen = candidates.find(o => {
-        // 避让：若目标 X 与另一部行车过近，且那部车更近，则让车等待
-        const other = this.cranes.find(c => c.code !== crane.code);
-        if (!other) return true;
-        const gap = Math.abs(other.x - o.from.x);
-        if (gap > this.params.safeDistance) return true;
-        const closer = dist(other.x, o.from.x) < dist(crane.x, o.from.x);
-        if (closer) {
-          crane.waiting = true;
-          return false;
+    const queue = this.orders.filter(o => o.status === '待执行')
+      .sort((a, b) => b.priority - a.priority || a.id - b.id);
+    for (const chosen of queue) {
+      const available = this.cranes.filter(c => !c.order && this.reachable(c, chosen));
+      const crane = available.sort((a, b) => dist(a.x, chosen.from.x) - dist(b.x, chosen.from.x))
+        .find(c => {
+          const other = this.cranes.find(n => n !== c);
+          if (!other?.order) return true;
+          const sign = c === this.cranes[0] ? 1 : -1;
+          return sign * (this.routeEdge(other) - this.routeEdge(c, chosen)) >= this.params.safeDistance;
+        });
+      if (!crane) {
+        if (available.length && !chosen.held) {
+          chosen.held = true;
+          this.log('info', `指令 #${chosen.id} 等待邻车释放作业区`);
         }
-        return true;
-      });
-
-      if (!chosen) continue;
+        continue;
+      }
       chosen.status = '执行中';
       chosen.craneCode = crane.code;
       chosen.startedAt = this.simNow;
+      chosen.emptyX = dist(crane.x, chosen.from.x);
+      chosen.emptyY = dist(crane.y, chosen.from.y);
       crane.order = chosen;
       crane.step = 0;
       crane.dwell = 0;
       crane.since = this.simNow;
-      crane.waiting = false;
       this.log('info', `行车 ${crane.code} 承接指令 #${chosen.id}（${chosen.typeName}）`);
+    }
+  }
+
+  // 从同一时刻的车位计算两车下一步，避免先更新的车抢占另一车的制动空间。
+  planTravel(dt) {
+    const p = this.params;
+    const [left, right] = this.cranes;
+    const room = right ? right.x - left.x - p.safeDistance : Infinity;
+    const plans = this.cranes.map(c => {
+      const sign = c === left ? 1 : -1;
+      const other = c === left ? right : left;
+      let target = c.x;
+      if (c.order) {
+        if (c.step === 0 || c.step === 4) target = this.stepTarget(c).x;
+      } else if (other?.order) {
+        // 空车主动向外让出邻车预约区，额外留 1 m，端部由轨道边界截断。
+        const limit = this.routeEdge(other) - sign * (p.safeDistance + 1000);
+        if (sign * (c.x - limit) > 0) target = limit;
+      }
+      target = Math.max(this.minX, Math.min(target, this.maxX));
+      const delta = target - c.x;
+      const direction = Math.abs(delta) < 1e-6 ? 0 : Math.sign(delta);
+      const a = p.acceleration;
+      const speed = direction === 0 ? 0 : Math.min(p.vx, Math.max(0, direction * c.vx) + a * dt,
+        Math.sqrt(2 * a * Math.abs(delta) + (a * dt / 2) ** 2) - a * dt / 2, Math.abs(delta) / dt);
+      return { c, direction, speed, inward: direction === sign };
+    });
+    const closing = plans.filter(m => m.inward).length;
+    for (const m of plans) {
+      const { c, direction, inward } = m;
+      let speed = m.speed;
+      let reason = !c.order && speed ? '空车退让' : null;
+      if (inward && right) {
+        // v·(反应时间 + 本步) + v²/(2a) ≤ 可用距离；相向时均分余量。
+        const budget = Math.max(0, room) / closing;
+        const at = p.acceleration * (p.reactionSec + dt);
+        const limit = Math.sqrt(at * at + 2 * p.acceleration * budget) - at;
+        if (limit < speed) {
+          speed = Math.max(0, limit);
+          reason = speed < 1 ? '停车等待' : '防撞减速';
+          if (speed < 1) speed = 0;
+        }
+      }
+      if (reason && !c.avoidance) {
+        this.stats.avoidances++;
+        this.log('warn', `行车 ${c.code} ${reason}，中心距 ${((room + p.safeDistance) / 1000).toFixed(2)} m`);
+      } else if (!reason && c.avoidance) {
+        this.log('info', `行车 ${c.code} 避让解除`);
+      }
+      c.avoidance = reason;
+      c.waiting = reason === '停车等待';
+      c.vx = direction * speed;
+      c.x += c.vx * dt;
     }
   }
 
@@ -310,38 +416,26 @@ export class TwinEngine {
   tickCrane(crane, dt) {
     const p = this.params;
 
-    // 夹钳开度目标：夹紧/松开步骤驱动
-    if (crane.step === 2) {
-      const r = this.moveAxis(crane.opening, p.gripOpening, p.vOpen, dt);
-      crane.opening = r.value;
-    } else if (crane.step === 6) {
-      const r = this.moveAxis(crane.opening, p.releaseOpening, p.vOpen, dt);
-      crane.opening = r.value;
-    } else {
-      const r = this.moveAxis(crane.opening, crane.loaded ? p.gripOpening : p.releaseOpening, p.vOpen * 0.5, dt);
-      crane.opening = r.value;
-    }
-
     if (!crane.order) {
-      // 空闲：只做归位动作（保持演示画面不抖）
-      crane.vx = 0;
       crane.vy = 0;
       crane.vz = 0;
       return;
     }
 
     const target = this.stepTarget(crane);
-    const mx = this.moveAxis(crane.x, target.x, p.vx, dt);
+    const closing = crane.step === 2 || (crane.loaded && crane.step !== 6);
+    const opening = closing ? p.gripOpening : p.releaseOpening;
+    const jaw = this.moveAxis(crane.opening, opening, p.vOpen, dt);
+    crane.opening = jaw.value;
     const my = this.moveAxis(crane.y, target.y, p.vy, dt);
     const mz = this.moveAxis(crane.z, target.z, p.vz, dt);
-    crane.x = mx.value;
+    crane.vy = (my.value - crane.y) / dt;
+    crane.vz = (mz.value - crane.z) / dt;
     crane.y = my.value;
     crane.z = mz.value;
-    crane.vx = mx.v;
-    crane.vy = my.v;
-    crane.vz = mz.v;
 
-    const arrived = mx.remain <= p.arrivalTolerance && my.remain <= p.arrivalTolerance && mz.remain <= p.arrivalTolerance;
+    const arrived = jaw.remain === 0 && dist(crane.x, target.x) <= p.arrivalTolerance &&
+      my.remain <= p.arrivalTolerance && mz.remain <= p.arrivalTolerance;
     if (!arrived) return;
 
     // 到位后按步骤推进（夹紧/松开带驻留时间）
@@ -362,6 +456,7 @@ export class TwinEngine {
         const m = this.materials.find(x => x.id === crane.order.materialId);
         crane.loaded = true;
         crane.loadWeight = m?.weight ?? 0;
+        crane.order.weight = crane.loadWeight;
         if (m) {
           m.status = '吊运中';
           this.occupied.delete(m.locationCode);
@@ -409,13 +504,16 @@ export class TwinEngine {
         order.status = '已完成';
         const cycle = this.simNow - order.startedAt;
         this.stats.moves += 1;
+        this.stats.movedKg += order.weight;
         this.stats.cycleMs += cycle;
         // 记录搬运工况样本，供孪生体预测节拍/能耗时使用
         this.moveSamples.push({
+          emptyX: order.emptyX,
+          emptyY: order.emptyY,
           dx: Math.abs((order.from?.x ?? 0) - (order.to?.x ?? 0)),
           dy: Math.abs((order.from?.y ?? 0) - (order.to?.y ?? 0)),
           dz: Math.abs((order.from?.z ?? 0) - (order.to?.z ?? 0)),
-          loadT: (this.materials.find(m => m.id === order.materialId)?.weight ?? 21500) / 1000,
+          loadT: order.weight / 1000,
           cycleSec: cycle / 1000,
         });
         if (this.moveSamples.length > 40) this.moveSamples.shift();
@@ -432,17 +530,29 @@ export class TwinEngine {
 
   /** 推进物理世界 dtSec 秒。 */
   tick(dtSec) {
-    const dt = Math.min(dtSec, 0.5);
+    if (!Number.isFinite(dtSec) || dtSec <= 0) return;
+    while (dtSec > 1e-9) {
+      const step = Math.min(dtSec, 0.2);
+      this.advance(step);
+      dtSec -= step;
+    }
+  }
+
+  advance(dt) {
     this.simNow += dt * 1000;
     this.generateOrders(dt);
     this.assignOrders();
-    for (const crane of this.cranes) this.tickCrane(crane, dt);
+    this.planTravel(dt);
+    for (const crane of this.cranes) {
+      this.tickCrane(crane, dt);
+      crane.energyKwh += drivePower(crane, this.wearOf?.(crane.code) ?? 0) * dt / 3600;
+    }
     // 出库料按仿真时钟离场
     if (this.materials.some(m => m.removeAt && m.removeAt <= this.simNow)) {
       this.materials = this.materials.filter(m => !(m.removeAt && m.removeAt <= this.simNow));
     }
     // 清理已完成指令，避免列表无限增长
-    if (this.orders.length > 80) this.orders = this.orders.filter(o => o.status !== '已完成').slice(-40);
+    if (this.orders.length > 80) this.orders = this.orders.filter(o => o.status !== '已完成');
   }
 
   /** 当前指令摘要（供孪生体面板展示）。 */
@@ -469,7 +579,7 @@ export class TwinEngine {
     const events = this.pendingEvents.splice(0, this.pendingEvents.length);
     const kpi = this.kpi();
     // 仿真步长（秒）：孪生体的物理量积分用它，保证任意倍速下温度/能耗演化一致
-    const dtSim = this.lastFrameSim == null ? 0.1 : (this.simNow - this.lastFrameSim) / 1000;
+    const dtSim = (this.simNow - (this.lastFrameSim ?? 0)) / 1000;
     this.lastFrameSim = this.simNow;
     return {
       ts: nowMs,
@@ -491,13 +601,15 @@ export class TwinEngine {
         rotation: c.rotation,
         loaded: c.loaded,
         loadWeight: c.loadWeight,
+        energyKwh: c.energyKwh,
         auto: true,
-        ready: !c.order,
+        ready: !c.order && !c.avoidance,
         requestOrder: !c.order,
         step: c.order ? c.step : null,
         stepName: c.order ? STEP_NAME[c.step] : '待命',
         order: this.activeOrder(c),
         waiting: c.waiting,
+        avoidance: c.avoidance,
       })),
       materials: this.materials.map(m => {
         // 吊运中的材料位置跟随吊具（真实系统按虚拟库位 CRANE-<行车号> 追踪）
@@ -544,10 +656,18 @@ export class TwinEngine {
     const utilization = this.cranes.length
       ? (this.cranes.filter(c => c.order).length / this.cranes.length) * 100
       : 0;
-    // 吞吐按「实测节拍 × 并行车数 × 利用率」折算，避免启动初期样本不足时数值乱跳
-    const throughput = avgCycle > 0 ? (3600 / avgCycle) * 21.5 * this.cranes.length * (utilization / 100) : 0;
+    const movedTons = this.stats.movedKg / 1000;
+    const throughput = this.simNow ? movedTons * 3600000 / this.simNow : 0;
+    const [left, right] = this.cranes;
+    const gap = right ? right.x - left.x : null;
+    const stop = v => v * this.params.reactionSec + v * v / (2 * this.params.acceleration);
+    const braking = right ? stop(Math.max(0, left.vx)) + stop(Math.max(0, -right.vx)) : 0;
     return {
       moves: this.stats.moves,
+      movedTons,
+      gap,
+      brakingDistance: this.params.safeDistance + braking,
+      avoidances: this.stats.avoidances,
       avgCycleSec: Number(avgCycle.toFixed(1)),
       pending,
       utilization: Number(utilization.toFixed(1)),
@@ -561,13 +681,13 @@ export class TwinEngine {
   /** 5G/工业以太网链路质量采样（抖动 + 偶发丢包）。 */
   linkSample() {
     const base = 12;
-    const jitter = this.random() * 6;
-    const spike = this.random() < 0.03 ? 40 + this.random() * 60 : 0;
+    const jitter = this.linkRandom() * 6;
+    const spike = this.linkRandom() < 0.03 ? 40 + this.linkRandom() * 60 : 0;
     return {
       latency: Number((base + jitter + spike).toFixed(1)),
       jitter: Number(jitter.toFixed(1)),
-      loss: this.random() < 0.02 ? 1 : 0,
-      rssi: -Math.round(55 + this.random() * 20),
+      loss: this.linkRandom() < 0.02 ? 1 : 0,
+      rssi: -Math.round(55 + this.linkRandom() * 20),
     };
   }
 }

@@ -234,6 +234,7 @@ export class TwinScene {
     const railY = 14;
     const group = new THREE.Group();
     group.name = `crane-${crane.code}`;
+    group.position.x = ((crane.initialX ?? this.center.x) - this.center.x) * MM;
 
     const steel = new THREE.MeshStandardMaterial({ color: 0x5f9bd4, roughness: 0.42, metalness: 0.72 });
     const darkSteel = new THREE.MeshStandardMaterial({ color: 0x3a6b95, roughness: 0.55, metalness: 0.65 });
@@ -259,13 +260,13 @@ export class TwinScene {
 
     // 吊具（夹钳）
     const spreader = new THREE.Group();
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.36, 5.2), steel);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.36, 1.4), steel);
     beam.castShadow = true;
     spreader.add(beam);
-    const jawL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.5, 5.0), darkSteel);
-    const jawR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.5, 5.0), darkSteel);
-    jawL.position.set(-0.5, 0.75, 0);
-    jawR.position.set(0.5, 0.75, 0);
+    const jawL = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.72, 0.32), darkSteel);
+    const jawR = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.72, 0.32), darkSteel);
+    jawL.position.set(0, -0.36, -0.5);
+    jawR.position.set(0, -0.36, 0.5);
     spreader.add(jawL, jawR);
     group.add(spreader);
 
@@ -309,8 +310,8 @@ export class TwinScene {
       const spreaderY = c.z * MM + 0.45;
       rec.spreader.position.set(0, spreaderY, trolleyZ);
       const halfOpen = Math.max(c.opening, 60) * MM * 0.5;
-      rec.jawL.position.x = -halfOpen - 0.2;
-      rec.jawR.position.x = halfOpen + 0.2;
+      rec.jawL.position.z = -halfOpen - 0.16;
+      rec.jawR.position.z = halfOpen + 0.16;
 
       // ④ 钢丝绳：从小车四角垂到吊具四角
       const pos = rec.ropes.geometry.attributes.position;

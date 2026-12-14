@@ -12,15 +12,17 @@ digital-twin/
 ├── serve.mjs             零依赖服务器（静态托管 + /api 代理 + --lan）
 ├── start.cmd             Windows 一键启动
 ├── selfcheck.html        浏览器自检（three/引擎/WebGL/帧缓冲）
+├── avoidance-test.mjs    双车避让回归测试及 24 h 仿真
 ├── smoke-test.mjs        内核冒烟测试（Node，不用浏览器）
 ├── data/mock-db.js       演示数据：804 库位 + 498 材料 + 2 行车 + 28 指令
 ├── models/               21 个 glTF + .bin + .dds（54 MB，① 用）
 ├── vendor/three-0.160.0/ three + GLTFLoader + DRACOLoader + OrbitControls（① 用）
 ├── draco/                Draco 解码器 wasm（① 用）
 ├── js/                   ③ 的源码（引擎/孪生/场景/UI/图表/数据源）
-├── assets/app.css
-└── _build/gen-mock-db.mjs   演示数据生成脚本
+└── assets/app.css
 ```
+
+详细参数、算法及测试结果见 [工程工况与双车避让](../README.md)。
 
 ## 一、打开
 
@@ -35,7 +37,7 @@ node serve.mjs 8080       # 换端口
 ```
 
 > 为什么不能直接双击 `index.html`：① 的模型与 three 是 ES Module + `fetch` 读取，`file://` 会被 CORS 拒绝。
-> 想要「双击即开」，用 `..\single\index.html`（单文件版，但只含 ③ 孪生驾驶舱）。
+> 想要「双击即开」，用 `..\single\index.html`（单文件版，含数据库和数字孪生驾驶舱）。
 
 ## 二、菜单（四个页面）
 

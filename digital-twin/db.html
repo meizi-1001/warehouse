@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>数据库展示 · 无人行车库区</title>
+    <style>
+      :root {
+        --bg: #070b11;
+        --panel: #0c131c;
+        --panel2: #0f1822;
+        --line: #1b2836;
+        --text: #cdd9e6;
+        --muted: #6f859c;
+        --accent: #22d3ee;
+        --ok: #22c55e;
+        --warn: #f59e0b;
+        --danger: #ef4444;
+        --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.5 system-ui, 'Microsoft YaHei', sans-serif; }
+      body { display: flex; flex-direction: column; }
+
+      header { display: flex; align-items: center; gap: 14px; padding: 10px 16px; background: linear-gradient(180deg, #0e1723, #0a1118); border-bottom: 1px solid var(--line); }
+      header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .3px; }
+      .badge { font-family: var(--mono); font-size: 10px; padding: 2px 8px; border-radius: 10px; border: 1px solid rgba(245,158,11,.45); color: #fbbf24; background: rgba(245,158,11,.1); }
+      .badge.ok { border-color: rgba(34,211,238,.4); color: var(--accent); background: rgba(34,211,238,.1); }
+      .spacer { flex: 1; }
+      .meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+
+      .cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 12px 16px 4px; }
+      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+      .card .k { font-size: 10.5px; color: var(--muted); }
+      .card .v { font-family: var(--mono); font-size: 17px; color: #e6f4ff; }
+      .card .v small { font-size: 10px; color: var(--muted); margin-left: 3px; }
+
+      .toolbar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; }
+      .tabs { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+      .tabs button { background: transparent; border: 0; border-right: 1px solid var(--line); color: var(--muted); padding: 6px 14px; font-size: 12.5px; cursor: pointer; }
+      .tabs button:last-child { border-right: 0; }
+      .tabs button.active { background: rgba(34,211,238,.14); color: var(--accent); }
+      .search { flex: 1; max-width: 320px; background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 6px 10px; font-size: 12.5px; outline: 0; }
+      .search:focus { border-color: rgba(34,211,238,.5); }
+      .btn { background: #10202e; border: 1px solid #1e3346; color: #c8d8e8; border-radius: 7px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; }
+      .btn:hover { border-color: var(--accent); color: #fff; }
+
+      .tableWrap { flex: 1; margin: 0 16px 8px; border: 1px solid var(--line); border-radius: 8px; overflow: auto; background: var(--panel); }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      thead th { position: sticky; top: 0; background: #0f1822; color: #93a9bf; font-weight: 600; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; z-index: 2; }
+      tbody td { padding: 6px 10px; border-bottom: 1px solid #121c27; color: #c4d3e2; white-space: nowrap; font-family: var(--mono); font-size: 11.5px; }
+      tbody tr:hover { background: #101d29; }
+      .pill { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 10.5px; }
+      .pill.ok { background: rgba(34,197,94,.12); color: #4ade80; }
+      .pill.warn { background: rgba(245,158,11,.14); color: #fbbf24; }
+      .pill.info { background: rgba(34,211,238,.12); color: #67e8f9; }
+      .pill.danger { background: rgba(239,68,68,.14); color: #fca5a5; }
+      .pill.mute { background: rgba(148,163,184,.12); color: #94a3b8; }
+
+      footer { display: flex; align-items: center; gap: 12px; padding: 0 16px 12px; }
+      footer .info { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+      .empty { padding: 30px; text-align: center; color: var(--muted); font-size: 12.5px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>数据库展示</h1>
+      <span class="badge" id="src-badge">演示数据（虚拟）</span>
+      <span class="meta" id="meta-line">加载中…</span>
+      <span class="spacer"></span>
+      <span class="meta">库区：<span id="bay-name">-</span></span>
+    </header>
+
+    <section class="cards" id="cards"></section>
+
+    <div class="toolbar">
+      <div class="tabs" id="tabs">
+        <button data-tab="materials" class="active">材料</button>
+        <button data-tab="slots">库位</button>
+        <button data-tab="cranes">行车</button>
+        <button data-tab="orders">指令</button>
+      </div>
+      <input id="search" class="search" placeholder="搜索：材料号 / 钢种 / 库位号 / 指令ID …" />
+      <button class="btn" id="btn-reset">清空</button>
+      <span class="spacer"></span>
+      <button class="btn" id="btn-csv">导出 CSV</button>
+    </div>
+
+    <div class="tableWrap">
+      <table>
+        <thead id="thead"></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+      <div class="empty" id="empty" style="display:none">没有匹配的记录</div>
+    </div>
+
+    <footer>
+      <span class="info" id="page-info">-</span>
+      <button class="btn" id="btn-prev">上一页</button>
+      <button class="btn" id="btn-next">下一页</button>
+      <span class="spacer"></span>
+      <span class="info">库位与编号来自原库区配置。材料按理论质量计重，已完成指令耗时按等程空返估算。此表为静态样本。</span>
+    </footer>
+
+    <script src="./data/mock-db.js"></script>
+    <script>
+      // ===== 数据源：默认读取本页内置的演示数据（data/mock-db.js）=====
+      // 以后接真实后端：把 loadData() 换成
+      //   await fetch('/api/v1/wms/material/list_materials', {method:'POST', body:'{}'}) 等接口即可，
+      //   字段名与本页一致（材料/库位/行车/指令），表格渲染代码不用改。
+      const DB = window.MOCK_DB ?? { materials: [], slots: [], cranes: [], orders: [], meta: {} };
+
+      const state = { tab: 'materials', keyword: '', page: 1, pageSize: 15 };
+
+      const COLUMNS = {
+        materials: [
+          ['材料号', m => m.code],
+          ['钢种', m => m.steelGrade],
+          ['规格 宽×长×厚', m => `${m.width}×${m.length}×${m.thickness}`],
+          ['重量', m => `${(m.weight / 1000).toFixed(1)} t`],
+          ['合同号', m => m.contractCode],
+          ['去向', m => m.destination],
+          ['状态', m => pill(m.status)],
+          ['所在库位', m => m.locationCode],
+          ['入库时间', m => fmtTime(m.inTime)],
+        ],
+        slots: [
+          ['库位号', s => s.code],
+          ['跨', s => s.bayCode],
+          ['行', s => s.row],
+          ['列', s => s.col],
+          ['分类', s => s.category],
+          ['层', s => s.tier],
+          ['状态', s => pill(s.status)],
+          ['材料号', s => s.materialCode || '—'],
+          ['坐标 X/Y/Z', s => `${s.x} / ${s.y} / ${s.z}`],
+        ],
+        cranes: [
+          ['行车号', c => c.code],
+          ['跨', c => c.bayCode],
+          ['顺序', c => c.sequence],
+          ['安全距离', c => `${c.safeDistance} mm`],
+          ['初始 X', c => c.initialX],
+          ['初始 Y', c => c.initialY],
+          ['状态', c => pill(c.status)],
+          ['当前指令', c => (c.currentOrderId ? `#${c.currentOrderId}` : '—')],
+          ['利用率', c => `${c.utilization}%`],
+          ['今日完成', c => c.completedToday],
+        ],
+        orders: [
+          ['指令ID', o => `#${o.id}`],
+          ['类型', o => pill(o.typeName, o.type === 'INBOUND' ? 'info' : o.type === 'OUTBOUND' ? 'warn' : 'mute')],
+          ['材料号', o => o.materialCode],
+          ['起始', o => o.fromLocationCode],
+          ['目标', o => o.toLocationCode],
+          ['行车', o => o.craneCode || '—'],
+          ['状态', o => pill(o.orderStatus)],
+          ['优先级', o => o.priority],
+          ['创建时间', o => fmtTime(o.createdAt)],
+          ['耗时', o => (o.durationSec ? `${o.durationSec} s` : '—')],
+        ],
+      };
+
+      function pill(text, cls) {
+        const map = {
+          库存: 'ok', 占用: 'warn', 空闲: 'mute', 挂起: 'danger',
+          执行中: 'info', 待命: 'mute', 待执行: 'mute', 已调度: 'info', 已完成: 'ok', 失败: 'danger',
+        };
+        const c = cls ?? map[text] ?? 'mute';
+        return `<span class="pill ${c}">${text}</span>`;
+      }
+
+      const fmtTime = iso => (iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '—');
+
+      function rows() {
+        const all = DB[state.tab] ?? [];
+        const kw = state.keyword.trim().toLowerCase();
+        if (!kw) return all;
+        return all.filter(r => Object.values(r).some(v => String(v).toLowerCase().includes(kw)));
+      }
+
+      function render() {
+        const list = rows();
+        const cols = COLUMNS[state.tab];
+        document.getElementById('thead').innerHTML = `<tr>${cols.map(([t]) => `<th>${t}</th>`).join('')}</tr>`;
+
+        const totalPages = Math.max(1, Math.ceil(list.length / state.pageSize));
+        state.page = Math.min(state.page, totalPages);
+        const start = (state.page - 1) * state.pageSize;
+        const pageRows = list.slice(start, start + state.pageSize);
+
+        document.getElementById('tbody').innerHTML = pageRows
+          .map(r => `<tr>${cols.map(([, get]) => `<td>${get(r) ?? '—'}</td>`).join('')}</tr>`)
+          .join('');
+        document.getElementById('empty').style.display = pageRows.length ? 'none' : 'block';
+        document.getElementById('page-info').textContent =
+          `第 ${state.page} / ${totalPages} 页 · 共 ${list.length} 条${state.keyword ? `（已筛选，全部 ${(DB[state.tab] ?? []).length} 条）` : ''}`;
+      }
+
+      function renderCards() {
+        const slots = DB.slots ?? [];
+        const occupied = slots.filter(s => s.status === '占用').length;
+        const inStock = (DB.materials ?? []).filter(m => m.status === '库存').length;
+        const running = (DB.orders ?? []).filter(o => o.orderStatus === '执行中').length;
+        const done = (DB.orders ?? []).filter(o => o.orderStatus === '已完成');
+        const avg = done.length ? done.reduce((a, o) => a + (o.durationSec || 0), 0) / done.length : 0;
+        const cards = [
+          ['库位总数', slots.length],
+          ['占用库位', `${occupied}<small>/${slots.length}</small>`],
+          ['在库材料', inStock],
+          ['行车', DB.cranes?.length ?? 0],
+          ['执行中指令', running],
+          ['平均节拍', `${avg.toFixed(0)}<small>s</small>`],
+        ];
+        document.getElementById('cards').innerHTML = cards
+          .map(([k, v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`)
+          .join('');
+      }
+
+      function bind() {
+        document.getElementById('tabs').addEventListener('click', e => {
+          const btn = e.target.closest('button[data-tab]');
+          if (!btn) return;
+          state.tab = btn.dataset.tab;
+          state.page = 1;
+          document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b === btn));
+          render();
+        });
+        const search = document.getElementById('search');
+        search.addEventListener('input', () => {
+          state.keyword = search.value;
+          state.page = 1;
+          render();
+        });
+        document.getElementById('btn-reset').addEventListener('click', () => {
+          search.value = '';
+          state.keyword = '';
+          state.page = 1;
+          render();
+        });
+        document.getElementById('btn-prev').addEventListener('click', () => {
+          state.page = Math.max(1, state.page - 1);
+          render();
+        });
+        document.getElementById('btn-next').addEventListener('click', () => {
+          state.page += 1;
+          render();
+        });
+        document.getElementById('btn-csv').addEventListener('click', () => {
+          const cols = COLUMNS[state.tab];
+          const list = rows();
+          const head = cols.map(([t]) => t).join(',');
+          const body = list
+            .map(r => cols.map(([, get]) => `"${String(get(r) ?? '').replace(/<[^>]+>/g, '').replace(/"/g, '""')}"`).join(','))
+            .join('\n');
+          const blob = new Blob([`\uFEFF${head}\n${body}`], { type: 'text/csv;charset=utf-8' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `${state.tab}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+        });
+      }
+
+      // 初始化
+      document.getElementById('bay-name').textContent = DB.meta?.bayName ?? '1跨';
+      document.getElementById('meta-line').textContent =
+        `生成于 ${fmtTime(DB.meta?.generatedAt)} · 库位 ${(DB.slots ?? []).length} · 材料 ${(DB.materials ?? []).length} · 行车 ${(DB.cranes ?? []).length} · 指令 ${(DB.orders ?? []).length}`;
+      if (DB.meta?.bayRange) {
+        document.getElementById('src-badge').title =
+          `跨范围 X ${DB.meta.bayRange.xStart}~${DB.meta.bayRange.xEnd} mm，Y ${DB.meta.bayRange.yStart}~${DB.meta.bayRange.yEnd} mm`;
+      }
+      renderCards();
+      bind();
+      render();
+    </script>
+  </body>
+</html>

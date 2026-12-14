@@ -8,16 +8,6 @@
  * 这也是「演示原型 → 真实系统」切换成本极低的原因。
  */
 
-/** 把一次 tick 的总仿真时长拆成小步，避免倍速过大时穿透碰撞检测。 */
-function advance(engine, simSeconds) {
-  let remain = simSeconds;
-  while (remain > 1e-6) {
-    const step = Math.min(remain, 0.2);
-    engine.tick(step);
-    remain -= step;
-  }
-}
-
 export class MockSource {
   constructor(engine, { speed = 8, intervalMs = 100 } = {}) {
     this.engine = engine;
@@ -31,7 +21,7 @@ export class MockSource {
     this.stop();
     onStatus?.({ state: 'online', detail: '内置仿真引擎（PLC 内存仿真）' });
     this.timer = setInterval(() => {
-      advance(this.engine, (this.intervalMs / 1000) * this.speed);
+      this.engine.tick((this.intervalMs / 1000) * this.speed);
       onFrame(this.engine.frame(Date.now()));
     }, this.intervalMs);
   }
