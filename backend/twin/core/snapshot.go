@@ -104,8 +104,13 @@ func Warehouse(ctx context.Context, bayID *uint) (*WarehouseDTO, error) {
 	return out, nil
 }
 
-// Snapshot 组装一帧现场遥测。
+// Snapshot 组装一帧现场遥测（单次轮询入口）。
 func Snapshot(ctx context.Context, bayID *uint) (*FrameDTO, error) {
+	return SnapshotForClient(ctx, bayID, nil)
+}
+
+// SnapshotForClient 按指定客户端游标组装一帧遥测；cursor 为空时回退到轮询游标。
+func SnapshotForClient(ctx context.Context, bayID *uint, cursor *StreamCursor) (*FrameDTO, error) {
 	ensureRuntime()
 
 	db, err := database.GetDB()
@@ -142,16 +147,25 @@ func Snapshot(ctx context.Context, bayID *uint) (*FrameDTO, error) {
 		locByID[l.ID] = l
 	}
 
+	var seq uint64
+	var dtSim float64
+	var events []EventDTO
+	if cursor != nil {
+		seq, dtSim, events = cursor.NextFrameMeta()
+	} else {
+		seq, dtSim, events = rt.pollFrameMeta()
+	}
+
 	frame := &FrameDTO{
 		TS:      nowMillis(),
 		SimNow:  nowMillis(),
-		Seq:     rt.nextSeq(),
-		DTSim:   rt.nextDtSim(),
+		Seq:     seq,
+		DTSim:   dtSim,
 		Source:  "wms",
 		KPI:     KPIDTO{},
 		Link:    rt.linkSnapshot(),
 		Alerts:  rt.alertsSnapshot(),
-		Events:  rt.drainEvents(),
+		Events:  events,
 		Sensors: make([]SensorDTO, 0, len(cranes)),
 	}
 

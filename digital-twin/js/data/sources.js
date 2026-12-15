@@ -42,6 +42,8 @@ const API = {
   warehouse: '/api/v1/wms/twin/warehouse',
   snapshot: '/api/v1/wms/twin/snapshot',
   stream: '/api/v1/wms/twin/stream',
+  sensorIngest: '/api/v1/wms/twin/sensor_ingest',
+  optimizePreview: '/api/v1/wms/twin/optimize_preview',
 };
 
 export class HttpSource {
@@ -108,7 +110,9 @@ export class HttpSource {
           }
         };
         this.es.onerror = () => {
-          onStatus?.({ state: 'warn', detail: 'SSE 断开，降级为轮询' });
+          this.es?.close();
+          this.es = null;
+          onStatus?.({ state: 'warn', detail: 'SSE 断开，已关闭流并降级为轮询' });
           this.startPolling(onFrame, onStatus);
         };
         return;
@@ -132,6 +136,18 @@ export class HttpSource {
     };
     tick();
     this.pollTimer = setInterval(tick, this.pollMs);
+  }
+
+  /** 上报外部/注入传感器读数到真实后端滑窗。 */
+  ingestSensors(craneCode, readings) {
+    if (!this.loggedIn) return Promise.resolve(null);
+    return this.post(API.sensorIngest, { craneCode, readings }).catch(() => null);
+  }
+
+  /** 请求真实后端的解析优化预测。 */
+  previewOptimize(baseline, candidate, sample) {
+    if (!this.loggedIn) return Promise.resolve(null);
+    return this.post(API.optimizePreview, { baseline, params: candidate, sample }).catch(() => null);
   }
 
   stop() {

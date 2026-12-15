@@ -50,7 +50,8 @@
       aside .foot { margin-top: auto; padding: 10px 16px; font-family: var(--mono); font-size: 10px; color: #4f6376; }
 
       main { position: relative; min-width: 0; }
-      iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
+      iframe.pane { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); display: none; }
+      iframe.pane.active { display: block; }
 
       /* 载入提示 */
       #loading {
@@ -83,8 +84,7 @@
         <div class="foot">本地演示 · 无需联网</div>
       </aside>
 
-      <main>
-        <iframe id="frame" src="about:blank" title="内容区" allow="webgl; fullscreen"></iframe>
+      <main id="stage-host">
         <div id="loading">正在加载页面…</div>
       </main>
     </div>
@@ -97,11 +97,30 @@
         debug: { src: './warehouse-debug.html', name: '坐标调试' },
       };
 
-      const frame = document.getElementById('frame');
+      const host = document.getElementById('stage-host');
       const crumb = document.getElementById('crumb');
       const loading = document.getElementById('loading');
       const items = [...document.querySelectorAll('#menu .item')];
+      const frames = new Map();
       let current = 'scene';
+
+      function ensureFrame(page, conf) {
+        let entry = frames.get(page);
+        if (entry) return entry;
+        const iframe = document.createElement('iframe');
+        iframe.className = 'pane';
+        iframe.title = conf.name;
+        iframe.setAttribute('allow', 'webgl; fullscreen');
+        entry = { iframe, loaded: false };
+        iframe.addEventListener('load', () => {
+          entry.loaded = true;
+          if (current === page) loading.classList.remove('show');
+        });
+        iframe.src = conf.src;
+        host.insertBefore(iframe, loading);
+        frames.set(page, entry);
+        return entry;
+      }
 
       function go(page, push = true) {
         const conf = PAGES[page];
@@ -110,19 +129,20 @@
         items.forEach(i => i.classList.toggle('active', i.dataset.page === page));
         crumb.textContent = conf.name;
         document.title = `${conf.name} · 无人行车库区`;
-        // 3D 场景加载 60MB 模型较慢，给个提示
-        if (conf.heavy) {
-          loading.textContent = '正在加载 3D 模型（约 60 MB）…';
+
+        const entry = ensureFrame(page, conf);
+        frames.forEach((v, k) => v.iframe.classList.toggle('active', k === page));
+        if (!entry.loaded) {
+          loading.textContent = conf.heavy ? '正在加载 3D 模型（约 60 MB）…' : '正在加载页面…';
           loading.classList.add('show');
         } else {
-          loading.textContent = '正在加载页面…';
-          loading.classList.add('show');
+          loading.classList.remove('show');
+          requestAnimationFrame(() => {
+            try { entry.iframe.contentWindow?.dispatchEvent(new Event('resize')); } catch {}
+          });
         }
-        frame.src = conf.src;
         if (push) history.replaceState(null, '', `?page=${page}`);
       }
-
-      frame.addEventListener('load', () => loading.classList.remove('show'));
 
       document.getElementById('menu').addEventListener('click', e => {
         const item = e.target.closest('.item[data-page]');

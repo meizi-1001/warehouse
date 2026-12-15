@@ -147,9 +147,9 @@ export class TwinScene {
     );
     root.add(outline);
 
-    // 库位：InstancedMesh（真实库区 805 个库位也能一次画完）
+    // 库位：InstancedMesh（垫块厚 0.08 m，顶面位于 0.08 m，与静态板坯底面对齐）
     const slots = warehouse.slots ?? [];
-    const slotGeo = new THREE.BoxGeometry(9, 0.12, 5.4);
+    const slotGeo = new THREE.BoxGeometry(9, 0.08, 5.4);
     const slotMat = new THREE.MeshStandardMaterial({ color: 0x35597a, roughness: 0.75, metalness: 0.25 });
     this.slotMesh = new THREE.InstancedMesh(slotGeo, slotMat, Math.max(slots.length, 1));
     this.slotMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -157,7 +157,7 @@ export class TwinScene {
     root.add(this.slotMesh);
     const dummy = new THREE.Object3D();
     slots.forEach((s, i) => {
-      const p = this.toWorld(s.x, s.y, s.z + 60);
+      const p = this.toWorld(s.x, s.y, (s.z ?? 0) + 40);
       dummy.position.copy(p);
       dummy.updateMatrix();
       this.slotMesh.setMatrixAt(i, dummy.matrix);
@@ -350,15 +350,17 @@ export class TwinScene {
         this.scene.add(mesh);
         this.materialMeshes.set(m.id, mesh);
       }
-      // 吊运中的材料跟随吊具（真实系统按虚拟库位 CRANE-<行车号> 追踪）
+      // 吊运中的材料跟随吊具夹钳中心（pickupZ=300 mm 时底面高 80 mm，与地面鞍座垫块顶面 80 mm 无缝衔接，消除夹取跳变）
       const thickHalf = (m.thickness ?? 220) * 0.5;
+      const saddleTop = 80;
       let world;
       if (m.onCrane) {
         const craneCode = (m.locationCode ?? '').replace('CRANE-', '');
         const c = (frame.cranes ?? []).find(x => x.code === craneCode);
-        world = this.toWorld(c ? c.x : m.x, c ? c.y : m.y, (c ? c.z : 0) + thickHalf);
+        const liftBase = Math.max(saddleTop, (c ? c.z : 300) - 220);
+        world = this.toWorld(c ? c.x : m.x, c ? c.y : m.y, liftBase + thickHalf);
       } else {
-        world = this.toWorld(m.x, m.y, (m.z ?? 0) + thickHalf);
+        world = this.toWorld(m.x, m.y, (m.z ?? 0) + saddleTop + thickHalf);
       }
       mesh.position.x += (world.x - mesh.position.x) * k;
       mesh.position.y += (world.y - mesh.position.y) * k;
@@ -387,7 +389,7 @@ export class TwinScene {
     if (idx < 0 || !this.slotMesh) return;
     const s = this.warehouse.slots[idx];
     const dummy = new THREE.Object3D();
-    const p = this.toWorld(s.x, s.y, s.z + 60);
+    const p = this.toWorld(s.x, s.y, (s.z ?? 0) + 40);
     dummy.position.copy(p);
     dummy.updateMatrix();
     this.slotMesh.setMatrixAt(idx, dummy.matrix);

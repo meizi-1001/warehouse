@@ -30,12 +30,13 @@ export class DigitalTwin {
     this.recording = []; // 运行数据录制（回放/离线迭代分析用）
     this.maxRecording = 1800;
     this.suspendRecord = false; // 回放时不重复录制
+    this.replaying = false; // 回放冻结录制窗口，避免滑块漂移
     this.options = options;
   }
 
   /** 现场遥测 → 孪生体状态。 */
   ingest(frame, receivedAt = Date.now()) {
-    if (!frame) return;
+    if (!frame || this.suspendRecord) return;
     const wallDt = this.lastIngestAt ? Math.max((receivedAt - this.lastIngestAt) / 1000, 0.001) : 0.1;
     // 优先用现场给出的仿真步长（加速仿真时保证温度/能耗演化与仿真时间一致）
     const dt = frame.dtSim ?? wallDt;
@@ -46,12 +47,13 @@ export class DigitalTwin {
     this.clockOffsetMs = receivedAt - frame.ts;
     if (frame.link) this.link = frame.link;
 
-    // 事件（含丢包补偿提示）；回放历史数据时不重复记录
-    if (!this.suspendRecord) {
-      (frame.events ?? []).forEach(ev => this.pushEvent(ev.level ?? 'info', ev.text));
-      if (frame.seq && this.lastSeq && frame.seq - this.lastSeq > 1) {
-        this.pushEvent('warn', `遥测帧不连续（${this.lastSeq} → ${frame.seq}），已按时序插值补偿`);
-      }
+    // 事件（含丢包补偿提示）
+    (frame.events ?? []).forEach(ev => {
+      const simTs = ev.simNow ?? (frame.source === 'engine' ? ev.ts : null);
+      this.pushEvent(ev.level ?? 'info', ev.text, simTs);
+    });
+    if (frame.seq && this.lastSeq && frame.seq - this.lastSeq > 1) {
+      this.pushEvent('warn', `遥测帧不连续（${this.lastSeq} → ${frame.seq}），已按时序插值补偿`, frame.simNow);
     }
     this.lastSeq = frame.seq;
 
@@ -60,11 +62,12 @@ export class DigitalTwin {
     (frame.cranes ?? []).forEach(crane => {
       let state = this.states.get(crane.code);
       if (!state) {
-        state = { temp: PHYSICS.ambientTemp, energy: 0, wear: 0 };
+        state = { temp: PHYSICS.ambientTemp, energy: 0, wear: 0, tiltBias: 0, calibratedWear: 0 };
         this.states.set(crane.code, state);
       }
-      // 磨损由「传感器互动」面板注入，模拟设备退化
+      // 磨损与偏载由「传感器互动」面板注入，模拟设备退化
       if (this.options.wearOf) state.wear = this.options.wearOf(crane.code) ?? state.wear;
+      if (this.options.tiltOf) state.tiltBias = this.options.tiltOf(crane.code) ?? state.tiltBias;
 
       const measured = crane.sensors
         ? {
@@ -80,7 +83,7 @@ export class DigitalTwin {
       const predicted = predictSensors(crane, state);
       const residualPct = measured.vibration > 0.01 ? (Math.abs(measured.vibration - predicted.vibration) / measured.vibration) * 100 : 0;
       derived[crane.code] = { ...measured, predicted, residualPct, order: crane.order, stepName: crane.stepName };
-      this.checkAlerts(crane, measured);
+      this.checkAlerts(crane, measured, residualPct, frame.simNow);
     });
     this.derived = derived;
 
@@ -88,8 +91,10 @@ export class DigitalTwin {
     const sample = this.sample();
     this.history.push(sample);
     if (this.history.length > MAX_HISTORY) this.history.shift();
-    if (!this.suspendRecord) {
-      this.recording.push({ t: frame.ts, frame });
+    if (!this.replaying) {
+      const derivedSnap = {};
+      for (const [k, v] of Object.entries(derived)) derivedSnap[k] = { ...v };
+      this.recording.push({ t: frame.ts, simNow: frame.simNow ?? null, frame, derived: derivedSnap, sample: { ...sample } });
       if (this.recording.length > this.maxRecording) this.recording.shift();
     }
   }
@@ -109,6 +114,7 @@ export class DigitalTwin {
     const energyPerTon = tons > 0 ? energy / tons : 0;
     return {
       t: frame.ts,
+      simSec: frame.simNow != null ? frame.simNow / 1000 : 0,
       ts: Date.now(),
       avgCycle: frame.kpi?.avgCycleSec ?? 0,
       throughput: frame.kpi?.throughput ?? 0,
@@ -129,12 +135,12 @@ export class DigitalTwin {
   }
 
   /** 健康度告警（分级）。 */
-  checkAlerts(crane, measured) {
+  checkAlerts(crane, measured, residualPct = 0, simNow = null) {
     const raise = (key, level, text) => {
       const cur = this.alerts.get(key);
       if (!cur || cur.level !== level) {
         this.alerts.set(key, { level, text, ts: Date.now() });
-        this.pushEvent(level, `[${crane.code}] ${text}`);
+        this.pushEvent(level, `[${crane.code}] ${text}`, simNow);
       }
     };
     if (measured.vibration > 6.5) raise(`${crane.code}-vib`, 'danger', `振动 ${measured.vibration.toFixed(2)} mm/s 超限，建议降速运行`);
@@ -147,10 +153,21 @@ export class DigitalTwin {
 
     if (measured.tilt > 4) raise(`${crane.code}-tilt`, 'warn', `吊具偏载 ${measured.tilt.toFixed(1)}° 超限，检查夹钳同步`);
     else this.alerts.delete(`${crane.code}-tilt`);
+
+    if (residualPct > 25) raise(`${crane.code}-res`, 'warn', `孪生模型残差 ${residualPct.toFixed(1)}% 异常升高，检测到未标定机械退化`);
+    else this.alerts.delete(`${crane.code}-res`);
   }
 
-  pushEvent(level, text) {
-    this.events.push({ level, text, ts: Date.now() });
+  /** 在线标定同步：将当前实测退化状态纳入预测基准，消除已知偏差。 */
+  calibrate(code) {
+    const targets = code ? [this.states.get(code)].filter(Boolean) : [...this.states.values()];
+    targets.forEach(st => {
+      st.calibratedWear = st.wear ?? 0;
+    });
+  }
+
+  pushEvent(level, text, simNow = null) {
+    this.events.push({ level, text, ts: Date.now(), simNow });
     if (this.events.length > 200) this.events.shift();
   }
 
@@ -179,10 +196,11 @@ export class DigitalTwin {
 
   /** 导出运行数据（CSV），供离线回归标定 / 答辩展示「数据驱动迭代」。 */
   exportCsv() {
-    const head = 'time,avgCycleSec,throughputTPH,utilizationPct,vibrationMmS,temperatureC,currentA,powerKw,healthPct,energyKwh,latencyMs';
+    const head = 'time,simTimeSec,avgCycleSec,throughputTPH,utilizationPct,vibrationMmS,temperatureC,currentA,powerKw,healthPct,energyKwh,residualPct,latencyMs';
     const rows = this.history.map(s =>
       [
         new Date(s.t).toISOString(),
+        (s.simSec ?? 0).toFixed(2),
         s.avgCycle.toFixed(2),
         s.throughput.toFixed(1),
         s.utilization.toFixed(1),
@@ -192,6 +210,7 @@ export class DigitalTwin {
         s.power.toFixed(2),
         s.health.toFixed(1),
         s.energy.toFixed(3),
+        (s.residual ?? 0).toFixed(2),
         s.latency.toFixed(1),
       ].join(','),
     );

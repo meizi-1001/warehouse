@@ -136,13 +136,21 @@ export class TwinEngine {
       this.log('warn', '仿真参数超出可用范围');
       return false;
     }
-    const [left, right] = this.cranes;
-    if (right && next.safeDistance > before.safeDistance) {
+    if (this.cranes.length > 1 && next.safeDistance > before.safeDistance) {
       const gap = next.safeDistance;
-      const incompatible = right.x - left.x < gap ||
+      let pairConflict = false;
+      for (let i = 0; i < this.cranes.length - 1; i++) {
+        const l = this.cranes[i];
+        const r = this.cranes[i + 1];
+        if (r.x - l.x < gap || (l.order && r.order && this.routeEdge(r, r.order, -1) - this.routeEdge(l, l.order, 1) < gap)) {
+          pairConflict = true;
+          break;
+        }
+      }
+      const incompatible = pairConflict ||
+        next.safeDistance * (this.cranes.length - 1) > this.maxX - this.minX ||
         this.orders.some(o => o.status !== '已完成' &&
-          !this.cranes.some(c => (!o.craneCode || c.code === o.craneCode) && this.reachable(c, o, gap))) ||
-        (left.order && right.order && this.routeEdge(right) - this.routeEdge(left) < gap);
+          !this.cranes.some(c => (!o.craneCode || c.code === o.craneCode) && this.reachable(c, o, gap)));
       if (incompatible) {
         this.log('warn', '新间距与当前车位或已排任务冲突，本次参数未采纳');
         return false;
@@ -184,16 +192,21 @@ export class TwinEngine {
     return order;
   }
 
-  /** 找空闲库位（避开已占用与正在作业的目标）。 */
-  freeSlot(from) {
+  /** 找空闲库位（避开已占用与正在作业的目标，可选过滤目标可达性）。 */
+  freeSlot(from, filter = null) {
     const busy = new Set(
       this.orders
         .filter(o => o.status !== '已完成')
         .map(o => o.to?.code)
         .filter(Boolean),
     );
-    const free = this.warehouse.slots.filter(s => !this.occupied.has(s.code) && !busy.has(s.code) &&
+    let free = this.warehouse.slots.filter(s => !this.occupied.has(s.code) && !busy.has(s.code) &&
       this.cranes.some(c => this.reachable(c, { from, to: s })));
+    if (filter) {
+      const preferred = free.filter(filter);
+      if (preferred.length) free = preferred;
+      else return null;
+    }
     if (!free.length) return null;
     return free[Math.floor(this.random() * free.length)];
   }
@@ -249,8 +262,28 @@ export class TwinEngine {
     }
 
     if (inletBusy && roll < inboundShare) return;
-    const onSlot = this.materials.filter(m => m.status === '库存' && m.locationCode && !reserved.has(m.id) &&
-      (roll >= 0.85 || this.cranes.some(c => this.reachable(c, { from: m, to: outlet }))));
+    const allInStock = this.materials.filter(m => m.status === '库存' && m.locationCode && !reserved.has(m.id));
+    if (!allInStock.length) return;
+
+    // 识别无法由单台行车直接送达下料口的左端盲区库存，按需生成「接力中转倒垛」移入交接重叠区
+    const canOut = m => this.cranes.some(c => this.reachable(c, { from: m, to: outlet }));
+    const blindStock = allInStock.filter(m => !canOut(m));
+    if (blindStock.length && (roll >= 0.72 || allInStock.every(m => !canOut(m)))) {
+      const stranded = blindStock[Math.floor(this.random() * blindStock.length)];
+      const relaySlot = this.freeSlot(stranded, s => canOut(s));
+      if (relaySlot) {
+        this.createOrder({
+          type: 'TRANSFER',
+          materialId: stranded.id,
+          from: { code: stranded.locationCode, x: stranded.x, y: stranded.y, z: stranded.z },
+          to: { code: relaySlot.code, x: relaySlot.x, y: relaySlot.y, z: relaySlot.z },
+          priority: Math.floor(this.random() * 5) + 1,
+        });
+        return;
+      }
+    }
+
+    const onSlot = allInStock.filter(m => roll >= 0.85 || canOut(m));
     if (!onSlot.length) return;
     const target = onSlot[Math.floor(this.random() * onSlot.length)];
 
@@ -277,18 +310,20 @@ export class TwinEngine {
     }
   }
 
-  // 左车不能占用右车的端部停车区，反之亦然。
+  // 每台车不能占用两侧其余行车的端部安全停车区（支持任意台数同跨行车）。
   reachable(crane, order, gap = this.params.safeDistance) {
-    const min = this.minX + (crane === this.cranes[0] ? 0 : gap);
-    const max = this.maxX - (crane === this.cranes.at(-1) ? 0 : gap);
+    const idx = Math.max(0, this.cranes.indexOf(crane));
+    const min = this.minX + idx * gap;
+    const max = this.maxX - (this.cranes.length - 1 - idx) * gap;
     return [order.from, order.to].every(point => point?.x >= min && point.x <= max);
   }
 
-  // 只预约尚未走完的区间，取料后释放身后的轨道。
-  routeEdge(crane, order = crane.order) {
+  // 只预约尚未走完的区间，取料后释放身后的轨道；dirSign=1 取右边界，-1 取左边界。
+  routeEdge(crane, order = crane.order, dirSign = null) {
     const points = [crane.x, order.to.x];
     if (order !== crane.order || crane.step < 4) points.push(order.from.x);
-    return crane === this.cranes[0] ? Math.max(...points) : Math.min(...points);
+    const sign = dirSign ?? (crane === this.cranes[0] ? 1 : -1);
+    return sign > 0 ? Math.max(...points) : Math.min(...points);
   }
 
   assignOrders() {
@@ -298,10 +333,14 @@ export class TwinEngine {
       const available = this.cranes.filter(c => !c.order && this.reachable(c, chosen));
       const crane = available.sort((a, b) => dist(a.x, chosen.from.x) - dist(b.x, chosen.from.x))
         .find(c => {
-          const other = this.cranes.find(n => n !== c);
-          if (!other?.order) return true;
-          const sign = c === this.cranes[0] ? 1 : -1;
-          return sign * (this.routeEdge(other) - this.routeEdge(c, chosen)) >= this.params.safeDistance;
+          const idx = this.cranes.indexOf(c);
+          return this.cranes.every((other, j) => {
+            if (j === idx || !other.order) return true;
+            const needGap = Math.abs(j - idx) * this.params.safeDistance;
+            return j > idx
+              ? this.routeEdge(other, other.order, -1) - this.routeEdge(c, chosen, 1) >= needGap
+              : this.routeEdge(c, chosen, -1) - this.routeEdge(other, other.order, 1) >= needGap;
+          });
         });
       if (!crane) {
         if (available.length && !chosen.held) {
@@ -323,55 +362,121 @@ export class TwinEngine {
     }
   }
 
-  // 从同一时刻的车位计算两车下一步，避免先更新的车抢占另一车的制动空间。
+  // 从同一时刻的车位计算各车下一步：支持多车同跨、反向平滑减速及制动余量保护。
   planTravel(dt) {
     const p = this.params;
-    const [left, right] = this.cranes;
-    const room = right ? right.x - left.x - p.safeDistance : Infinity;
-    const plans = this.cranes.map(c => {
-      const sign = c === left ? 1 : -1;
-      const other = c === left ? right : left;
+    const a = p.acceleration;
+    const n = this.cranes.length;
+
+    const plans = this.cranes.map((c, i) => {
       let target = c.x;
       if (c.order) {
         if (c.step === 0 || c.step === 4) target = this.stepTarget(c).x;
-      } else if (other?.order) {
-        // 空车主动向外让出邻车预约区，额外留 1 m，端部由轨道边界截断。
-        const limit = this.routeEdge(other) - sign * (p.safeDistance + 1000);
-        if (sign * (c.x - limit) > 0) target = limit;
-      }
-      target = Math.max(this.minX, Math.min(target, this.maxX));
-      const delta = target - c.x;
-      const direction = Math.abs(delta) < 1e-6 ? 0 : Math.sign(delta);
-      const a = p.acceleration;
-      const speed = direction === 0 ? 0 : Math.min(p.vx, Math.max(0, direction * c.vx) + a * dt,
-        Math.sqrt(2 * a * Math.abs(delta) + (a * dt / 2) ** 2) - a * dt / 2, Math.abs(delta) / dt);
-      return { c, direction, speed, inward: direction === sign };
-    });
-    const closing = plans.filter(m => m.inward).length;
-    for (const m of plans) {
-      const { c, direction, inward } = m;
-      let speed = m.speed;
-      let reason = !c.order && speed ? '空车退让' : null;
-      if (inward && right) {
-        // v·(反应时间 + 本步) + v²/(2a) ≤ 可用距离；相向时均分余量。
-        const budget = Math.max(0, room) / closing;
-        const at = p.acceleration * (p.reactionSec + dt);
-        const limit = Math.sqrt(at * at + 2 * p.acceleration * budget) - at;
-        if (limit < speed) {
-          speed = Math.max(0, limit);
-          reason = speed < 1 ? '停车等待' : '防撞减速';
-          if (speed < 1) speed = 0;
+      } else {
+        // 空车主动向外让出邻车预约区，额外留 1 m，端部由各自可达边界截断
+        for (let j = 0; j < n; j++) {
+          const other = this.cranes[j];
+          if (j === i || !other.order) continue;
+          const span = Math.abs(j - i) * p.safeDistance + 1000;
+          if (j > i) {
+            const limit = this.routeEdge(other, other.order, -1) - span;
+            if (c.x > limit) target = Math.min(target, limit);
+          } else {
+            const limit = this.routeEdge(other, other.order, 1) + span;
+            if (c.x < limit) target = Math.max(target, limit);
+          }
         }
       }
+      const minBound = this.minX + i * p.safeDistance;
+      const maxBound = this.maxX - (n - 1 - i) * p.safeDistance;
+      target = Math.max(Math.min(this.minX, c.x), Math.min(target, Math.max(this.maxX, c.x)));
+      if (!c.order) target = Math.max(Math.min(c.x, minBound), Math.min(target, Math.max(c.x, maxBound)));
+
+      const delta = target - c.x;
+      const dir = Math.abs(delta) < 1e-6 ? 0 : Math.sign(delta);
+      let wantVx = 0;
+      if (dir === 0) {
+        // 目标就在当前点：若有残余速度则按最大减速度平滑刹停
+        wantVx = Math.abs(c.vx) <= a * dt ? 0 : c.vx - Math.sign(c.vx) * a * dt;
+      } else if (c.vx !== 0 && Math.sign(c.vx) !== dir) {
+        // 反向起步：先按额定减速度把原方向速度减下来，禁止一帧瞬时反向
+        const rem = Math.abs(c.vx) - a * dt;
+        wantVx = rem > 0
+          ? Math.sign(c.vx) * rem
+          : dir * Math.min(p.vx, -rem, Math.abs(delta) / dt);
+      } else {
+        const speed = Math.min(
+          p.vx,
+          Math.abs(c.vx) + a * dt,
+          Math.sqrt(2 * a * Math.abs(delta) + (a * dt / 2) ** 2) - a * dt / 2,
+          Math.abs(delta) / dt,
+        );
+        wantVx = dir * speed;
+      }
+      return { c, wantVx, reason: !c.order && Math.abs(wantVx) > 0.5 ? '空车退让' : null };
+    });
+
+    // 逐对相邻行车校核防撞限速（优先保留高速车已承诺的动能制动距离，避免邻车起步抢占余量）
+    const at = a * (p.reactionSec + dt);
+    for (let i = 0; i < n - 1; i++) {
+      const L = plans[i];
+      const R = plans[i + 1];
+      const room = R.c.x - L.c.x - p.safeDistance;
+      const lClosing = L.wantVx > 0;
+      const rClosing = R.wantVx < 0;
+      if (!lClosing && !rClosing) continue;
+
+      const vL0 = Math.max(0, L.c.vx);
+      const vR0 = Math.max(0, -R.c.vx);
+      const dL0 = (vL0 * vL0) / (2 * a);
+      const dR0 = (vR0 * vR0) / (2 * a);
+      const extra = Math.max(0, room - dL0 - dR0);
+
+      if (lClosing) {
+        const budget = rClosing
+          ? Math.min(Math.max(0, room - dR0), dL0 + extra * 0.5)
+          : Math.max(0, room - dR0);
+        const reactLim = Math.sqrt(at * at + 2 * a * budget) - at;
+        const hardLim = Math.max(0, Math.sqrt((a * dt / 2) ** 2 + 2 * a * budget) - a * dt / 2);
+        const safeLim = Math.min(hardLim, Math.max(reactLim, vL0 - a * dt));
+        if (safeLim < L.wantVx) {
+          L.wantVx = safeLim < 1 ? 0 : safeLim;
+          L.reason = L.wantVx === 0 ? '停车等待' : '防撞减速';
+        }
+      }
+      if (rClosing) {
+        const budget = lClosing
+          ? Math.min(Math.max(0, room - dL0), dR0 + extra * 0.5)
+          : Math.max(0, room - dL0);
+        const reactLim = Math.sqrt(at * at + 2 * a * budget) - at;
+        const hardLim = Math.max(0, Math.sqrt((a * dt / 2) ** 2 + 2 * a * budget) - a * dt / 2);
+        const safeLim = Math.min(hardLim, Math.max(reactLim, vR0 - a * dt));
+        if (safeLim < -R.wantVx) {
+          R.wantVx = safeLim < 1 ? 0 : -safeLim;
+          R.reason = R.wantVx === 0 ? '停车等待' : '防撞减速';
+        }
+      }
+    }
+
+    for (let i = 0; i < n; i++) {
+      const { c, reason } = plans[i];
+      let vx = plans[i].wantVx;
+      if (c.x + vx * dt < this.minX) vx = (this.minX - c.x) / dt;
+      if (c.x + vx * dt > this.maxX) vx = (this.maxX - c.x) / dt;
+      const nearestGap = Math.min(
+        i > 0 ? c.x - this.cranes[i - 1].x : Infinity,
+        i < n - 1 ? this.cranes[i + 1].x - c.x : Infinity,
+      );
       if (reason && !c.avoidance) {
         this.stats.avoidances++;
-        this.log('warn', `行车 ${c.code} ${reason}，中心距 ${((room + p.safeDistance) / 1000).toFixed(2)} m`);
+        const gapText = Number.isFinite(nearestGap) ? `，中心距 ${(nearestGap / 1000).toFixed(2)} m` : '';
+        this.log('warn', `行车 ${c.code} ${reason}${gapText}`);
       } else if (!reason && c.avoidance) {
         this.log('info', `行车 ${c.code} 避让解除`);
       }
       c.avoidance = reason;
       c.waiting = reason === '停车等待';
-      c.vx = direction * speed;
+      c.vx = vx;
       c.x += c.vx * dt;
     }
   }
@@ -658,10 +763,18 @@ export class TwinEngine {
       : 0;
     const movedTons = this.stats.movedKg / 1000;
     const throughput = this.simNow ? movedTons * 3600000 / this.simNow : 0;
-    const [left, right] = this.cranes;
-    const gap = right ? right.x - left.x : null;
     const stop = v => v * this.params.reactionSec + v * v / (2 * this.params.acceleration);
-    const braking = right ? stop(Math.max(0, left.vx)) + stop(Math.max(0, -right.vx)) : 0;
+    let gap = null;
+    let braking = 0;
+    for (let i = 0; i < this.cranes.length - 1; i++) {
+      const l = this.cranes[i];
+      const r = this.cranes[i + 1];
+      const g = r.x - l.x;
+      if (gap === null || g < gap) {
+        gap = g;
+        braking = stop(Math.max(0, l.vx)) + stop(Math.max(0, -r.vx));
+      }
+    }
     return {
       moves: this.stats.moves,
       movedTons,

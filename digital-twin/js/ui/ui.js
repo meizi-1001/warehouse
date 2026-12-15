@@ -16,14 +16,18 @@ function smooth(prev, next, k = 0.25) {
 
 export class CockpitUI {
   /**
-   * @param {{twin:any, engine:any, onAdopt:Function, onWear:Function, onInject:Function}} deps
+   * @param {{twin:any, engine:any, onAdopt:Function, onWear:Function, onInject:Function, onCalibrate?:Function, getWear?:Function}} deps
    */
-  constructor({ twin, engine, onAdopt, onWear, onInject }) {
+  constructor({ twin, engine, onAdopt, onWear, onInject, onCalibrate, getWear }) {
     this.twin = twin;
     this.engine = engine;
     this.onAdopt = onAdopt;
     this.onWear = onWear;
     this.onInject = onInject;
+    this.onCalibrate = onCalibrate;
+    this.getWear = getWear;
+    this.sourceKind = 'mock';
+    this.currentSpeed = 8;
 
     this.craneEls = new Map();
     this.fps = 0;
@@ -221,14 +225,16 @@ export class CockpitUI {
         <button type="button" class="btn ghost" data-inject="shock">模拟冲击振动</button>
         <button type="button" class="btn ghost" data-inject="tilt">注入偏载</button>
         <button type="button" class="btn ghost" data-inject="loss">链路丢包</button>
+        <button type="button" class="btn ghost" data-action="calibrate" title="将当前退化状态同步为孪生预测新基准">在线标定</button>
       </div>
-      <p class="tip">真实部署时把这里的模型换成 Web Serial / MQTT / 5G 网关上报的真实传感器值即可，帧结构不变。</p>`;
+      <p class="tip">磨损/冲击会使实测偏离标称预测、残差升高；点击「在线标定」可更新孪生基准，把磨损拖回 0% 可清除故障。</p>`;
 
     const select = box.querySelector('#sensor-crane');
     select.innerHTML = [...this.craneEls.keys()].map(c => `<option value="${c}">${c}</option>`).join('');
     this.sensorCrane = select.value;
     select.addEventListener('change', () => {
       this.sensorCrane = select.value;
+      this.syncWear(this.sensorCrane);
     });
 
     const wear = box.querySelector('#wear');
@@ -243,13 +249,29 @@ export class CockpitUI {
         this.onInject?.(btn.dataset.inject, this.sensorCrane);
       });
     });
+
+    box.querySelector('[data-action="calibrate"]')?.addEventListener('click', () => {
+      this.onCalibrate?.(this.sensorCrane);
+    });
+
+    this.syncWear(this.sensorCrane);
   }
 
-  /** 每帧刷新（建议 5~10 Hz 调用）。 */
-  update(frame) {
+  /** 将磨损滑块显示值与指定行车的实际注入磨损同步。 */
+  syncWear(code = this.sensorCrane) {
+    const wearInput = document.getElementById('wear');
+    const wearVal = document.getElementById('wear-val');
+    if (!wearInput || !wearVal || !code) return;
+    const pct = Math.round(Math.min(1, Math.max(0, this.getWear?.(code) ?? 0)) * 100);
+    wearInput.value = String(pct);
+    wearVal.textContent = `${pct} %`;
+  }
+
+  /** 每帧刷新（建议 5~10 Hz 调用；回放时可传入历史快照）。 */
+  update(frame, snapshot = null) {
     if (!frame) return;
     const twin = this.twin;
-    const derived = twin.derived ?? {};
+    const derived = snapshot?.derived ?? twin.derived ?? {};
 
     const spacing = document.getElementById('crane-spacing');
     const kpi = frame.kpi;
@@ -315,7 +337,7 @@ export class CockpitUI {
     }
 
     // KPI
-    const sample = twin.sample();
+    const sample = snapshot?.sample ?? twin.sample();
     if (sample) {
       const set = (key, val) => {
         const el = document.querySelector(`[data-kpi="${key}"]`);
@@ -353,7 +375,7 @@ export class CockpitUI {
     const events = this.twin.events.slice(-40).reverse();
     list.innerHTML = events
       .map(ev => {
-        const time = new Date(ev.ts).toLocaleTimeString('zh-CN', { hour12: false });
+        const time = ev.simNow != null ? formatSimClock(ev.simNow) : new Date(ev.ts).toLocaleTimeString('zh-CN', { hour12: false });
         return `<li class="${ev.level}"><span class="t">${time}</span>${escapeHtml(ev.text)}</li>`;
       })
       .join('');
@@ -386,25 +408,42 @@ export class CockpitUI {
 
   /** 顶栏数据源 / 时间尺度状态。 */
   setSource(kind, detail) {
+    this.sourceKind = kind;
     const el = document.getElementById('pill-source');
     el.textContent = kind === 'http' ? 'mini-wms 实时' : '仿真引擎';
     el.title = detail ?? '';
+    const isHttp = kind === 'http';
+    document.querySelectorAll('#speed-seg button').forEach(b => {
+      b.disabled = isHttp;
+      b.title = isHttp ? '真实后端流固定为 1× 实时速率' : '';
+    });
+    const adoptBtn = document.getElementById('btn-adopt');
+    if (adoptBtn) {
+      adoptBtn.disabled = isHttp;
+      adoptBtn.title = isHttp ? '真实后端为只读网关，参数采纳仅作用于内置仿真' : '';
+    }
+    const srcBtn = document.getElementById('btn-source');
+    if (srcBtn) srcBtn.textContent = isHttp ? '切回仿真引擎' : '接入真实后端';
+    document.getElementById('pill-scale').textContent = isHttp ? '1×' : `${this.currentSpeed}×`;
   }
 
   setSpeed(speed) {
-    document.getElementById('pill-scale').textContent = `${speed}×`;
+    this.currentSpeed = speed;
+    document.getElementById('pill-scale').textContent = this.sourceKind === 'http' ? '1×' : `${speed}×`;
     document.querySelectorAll('#speed-seg button').forEach(b => {
       b.classList.toggle('active', Number(b.dataset.speed) === speed);
     });
   }
 
-  setTimeline({ index, total, playing, label }) {
+  setTimeline({ index, total, replaying = false, label }) {
     const scrub = document.getElementById('scrub');
     scrub.max = String(Math.max(total - 1, 0));
     scrub.value = String(Math.min(index, Math.max(total - 1, 0)));
     document.getElementById('tl-meta').textContent = `缓冲区 ${total} 帧`;
     document.getElementById('tl-time').textContent = label;
-    document.getElementById('btn-play').textContent = playing ? '⏸' : '▶';
+    const btn = document.getElementById('btn-play');
+    btn.textContent = replaying ? '⏹' : '⏪';
+    btn.title = replaying ? '退出回放，返回实时画面' : '回放最近运行数据';
   }
 
   toast(level, text) {
@@ -416,6 +455,15 @@ export class CockpitUI {
     setTimeout(() => el.remove(), 4200);
     while (box.children.length > 4) box.firstElementChild.remove();
   }
+}
+
+function formatSimClock(simMs) {
+  const totalSec = Math.max(0, Math.floor(simMs / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(s)}`;
 }
 
 function escapeHtml(text) {

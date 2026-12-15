@@ -52,13 +52,14 @@ func Handler(c *gin.Context) {
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	cursor := &core.StreamCursor{}
 
 	for {
 		select {
 		case <-c.Request.Context().Done():
 			return
 		case <-ticker.C:
-			frame, err := core.Snapshot(c.Request.Context(), bayID)
+			frame, err := core.SnapshotForClient(c.Request.Context(), bayID, cursor)
 			if err != nil {
 				logger.Warn().Err(err).Msg("孪生推送取帧失败")
 				continue

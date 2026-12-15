@@ -76,10 +76,15 @@ export function measureSensors(crane, state, dt) {
   // 5) 健康度：振动与温度越界扣分（ISO 10816 参照 4.5 mm/s / 75 ℃ 预警）
   const vibPenalty = Math.max(0, vibration - 4.5) * 9;
   const tempPenalty = Math.max(0, state.temp - 75) * 2.2;
-  const health = clamp(100 - vibPenalty - tempPenalty - wear * 12, 0, 100);
+  const tiltBias = clamp(state.tiltBias ?? 0, 0, 6);
+  const tiltPenalty = Math.max(0, tiltBias - 2) * 3;
+  const health = clamp(100 - vibPenalty - tempPenalty - tiltPenalty - wear * 12, 0, 100);
 
-  // 6) 偏载（吊具姿态）：磨损会放大偏载
-  const tilt = crane.loaded ? clamp(0.6 + wear * 1.8 + (Math.random() - 0.5) * 0.3, 0, 6) : 0;
+  // 6) 偏载（吊具姿态）：载荷磨损 + 夹钳不同步偏置共同作用
+  const baseTilt = crane.loaded ? 0.6 + wear * 1.8 : 0;
+  const tilt = crane.loaded || tiltBias > 0
+    ? clamp(baseTilt + tiltBias + (Math.random() - 0.5) * 0.3, 0, 8)
+    : 0;
 
   return {
     powerKw,
@@ -96,16 +101,16 @@ export function measureSensors(crane, state, dt) {
 }
 
 /**
- * 孪生体的「预测态」：用模型算出应该测到的值，与实际传感器值对比得到残差，
- * 残差就是孪生体保真度的在线度量（比赛答辩常被问「孪生体准不准」）。
+ * 孪生体的「预测态」：基于健康标称（或最近一次标定）参数推算理论传感器值。
+ * 当物理侧出现未标定的轴承磨损/冲击退化时，实测值偏离标称预测值，残差显著升高，用于在线异常检测。
  */
 export function predictSensors(crane, state) {
   const p = PHYSICS;
   const speed = Math.hypot(crane.vx, crane.vy, crane.vz) / 1000;
   const loadT = crane.loaded ? (crane.loadWeight || 0) / 1000 : 0;
-  const wear = clamp(state.wear ?? 0, 0, 1);
-  const vibration = p.vibBase + p.vibV * speed + p.vibLoad * loadT + wear * 4.2;
-  const powerKw = drivePower(crane, wear);
+  const nominalWear = clamp(state?.calibratedWear ?? 0, 0, 1);
+  const vibration = p.vibBase + p.vibV * speed + p.vibLoad * loadT + nominalWear * 4.2;
+  const powerKw = drivePower(crane, nominalWear);
   return { vibration, powerKw, current: currentFromPower(powerKw) };
 }
 

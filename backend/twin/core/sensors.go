@@ -45,18 +45,49 @@ type craneRuntime struct {
 	lastOrder  uint
 }
 
+// indexedEvent 带单调序号的事件，支持多客户端独立游标增量拉取，避免事件被单端清空。
+type indexedEvent struct {
+	id  uint64
+	dto EventDTO
+}
+
+// StreamCursor 单连接独立的帧序号、步长与事件游标（多标签页并发打开 SSE 时互不干扰）。
+type StreamCursor struct {
+	seq         uint64
+	eventCursor uint64
+	inited      bool
+	lastAt      time.Time
+}
+
+// NextFrameMeta 计算当前连接本帧的序号、步长及新增事件。
+func (c *StreamCursor) NextFrameMeta() (uint64, float64, []EventDTO) {
+	c.seq++
+	now := time.Now()
+	dt := 0.05
+	if !c.lastAt.IsZero() {
+		dt = now.Sub(c.lastAt).Seconds()
+	}
+	c.lastAt = now
+	if dt <= 0 || dt > 1 {
+		dt = 0.05
+	}
+	events := rt.eventsSince(&c.eventCursor, !c.inited)
+	c.inited = true
+	return c.seq, roundTo(dt, 3), events
+}
+
 // runtime 孪生网关的进程内状态。单实例、加锁访问。
 type runtime struct {
 	mu          sync.Mutex
 	started     bool
 	cranes      map[string]*craneRuntime
-	events      []EventDTO
+	events      []indexedEvent
+	eventSeq    uint64
 	alerts      map[string]AlertDTO
 	orderTypes  map[uint]string
 	link        LinkDTO
 	lastTick    time.Time
-	seq         uint64
-	lastFrameAt time.Time
+	pollCursor  StreamCursor
 }
 
 var rt = &runtime{
@@ -236,18 +267,23 @@ func measure(code string, tags map[string]string, loadWeight int, temp float64, 
 	}
 }
 
-// sensorOf 读取某部行车最近一次采样结果。
+// sensorOf 读取某部行车最近一次采样结果，并融合 10 秒内通过 sensor_ingest 上报的实测物理量。
 func (r *runtime) sensorOf(code string) (SensorDTO, bool) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	st, ok := r.cranes[code]
+	lastTick := r.lastTick
+	var s SensorDTO
+	if ok {
+		s = st.sensor
+	}
+	r.mu.Unlock()
 	if !ok {
 		return SensorDTO{}, false
 	}
-	s := st.sensor
-	if r.lastTick.IsZero() || time.Since(r.lastTick) > 3*time.Second {
+	if lastTick.IsZero() || time.Since(lastTick) > 3*time.Second {
 		s.Quality = "stale"
 	}
+	applyIngestedSensors(code, &s)
 	return s, true
 }
 
@@ -262,39 +298,60 @@ func (r *runtime) alertsSnapshot() []AlertDTO {
 	return out
 }
 
-func (r *runtime) drainEvents() []EventDTO {
+// eventsSince 按游标增量读取事件，不清空全局环形缓冲区，支持多客户端同时订阅。
+func (r *runtime) eventsSince(cursor *uint64, firstPull bool) []EventDTO {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.events) == 0 {
+		*cursor = r.eventSeq
 		return []EventDTO{}
 	}
-	out := r.events
-	r.events = nil
+	if firstPull && *cursor == 0 {
+		start := 0
+		if len(r.events) > 10 {
+			start = len(r.events) - 10
+		}
+		out := make([]EventDTO, 0, len(r.events)-start)
+		for i := start; i < len(r.events); i++ {
+			out = append(out, r.events[i].dto)
+		}
+		*cursor = r.eventSeq
+		return out
+	}
+	out := make([]EventDTO, 0, 4)
+	for i := range r.events {
+		if r.events[i].id > *cursor {
+			out = append(out, r.events[i].dto)
+		}
+	}
+	*cursor = r.eventSeq
 	return out
 }
 
-// nextSeq 递增帧序号（前端据此判断是否丢帧）。
-func (r *runtime) nextSeq() uint64 {
+func (r *runtime) pollFrameMeta() (uint64, float64, []EventDTO) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.seq++
-	return r.seq
-}
-
-// nextDtSim 返回与上一帧的间隔（秒），供前端积分物理量并判断推送是否停摆。
-func (r *runtime) nextDtSim() float64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	c := &r.pollCursor
+	c.seq++
 	now := time.Now()
 	dt := 0.05
-	if !r.lastFrameAt.IsZero() {
-		dt = now.Sub(r.lastFrameAt).Seconds()
+	if !c.lastAt.IsZero() {
+		dt = now.Sub(c.lastAt).Seconds()
 	}
-	r.lastFrameAt = now
+	c.lastAt = now
 	if dt <= 0 || dt > 1 {
 		dt = 0.05
 	}
-	return roundTo(dt, 3)
+	seq := c.seq
+	first := !c.inited
+	c.inited = true
+	cur := c.eventCursor
+	r.mu.Unlock()
+
+	events := r.eventsSince(&cur, first)
+	r.mu.Lock()
+	r.pollCursor.eventCursor = cur
+	r.mu.Unlock()
+	return seq, roundTo(dt, 3), events
 }
 
 func (r *runtime) linkSnapshot() LinkDTO {
@@ -304,7 +361,11 @@ func (r *runtime) linkSnapshot() LinkDTO {
 }
 
 func (r *runtime) pushEventLocked(level, text string) {
-	r.events = append(r.events, EventDTO{TS: nowMillis(), Level: level, Text: text})
+	r.eventSeq++
+	r.events = append(r.events, indexedEvent{
+		id:  r.eventSeq,
+		dto: EventDTO{TS: nowMillis(), Level: level, Text: text},
+	})
 	if len(r.events) > 200 {
 		r.events = r.events[len(r.events)-200:]
 	}
@@ -437,11 +498,56 @@ func statsOf(kind string, w *sensorWindow) IngestStats {
 	st.Min = roundTo(sorted[0], 3)
 	st.P95 = roundTo(sorted[int(math.Ceil(float64(n)*0.95))-1], 3)
 	st.StdDev = roundTo(math.Sqrt(variance/float64(n)), 3)
-	st.Latest = roundTo(sorted[n-1], 3)
+	st.Latest = roundTo(w.samples[n-1], 3)
 	if time.Since(time.UnixMilli(w.lastTS)) > 10*time.Second {
 		st.Quality = "stale"
 	}
 	return st
+}
+
+// applyIngestedSensors 将 10 秒内上报的外部传感器最新值融合进实时遥测帧。
+func applyIngestedSensors(code string, s *SensorDTO) {
+	ingestMu.Lock()
+	defer ingestMu.Unlock()
+
+	fresh := func(kind string) (float64, bool) {
+		w, ok := ingestWindows[code+"|"+kind]
+		if !ok || len(w.samples) == 0 || time.Since(time.UnixMilli(w.lastTS)) > 10*time.Second {
+			return 0, false
+		}
+		return w.samples[len(w.samples)-1], true
+	}
+
+	overridden := false
+	if v, ok := fresh("vibration"); ok {
+		s.Vibration = roundTo(v, 3)
+		overridden = true
+	}
+	if v, ok := fresh("temperature"); ok {
+		s.Temperature = roundTo(v, 2)
+		overridden = true
+	}
+	if v, ok := fresh("current"); ok {
+		s.Current = roundTo(v, 2)
+	}
+	if v, ok := fresh("powerKw"); ok {
+		s.PowerKw = roundTo(v, 2)
+	}
+	if v, ok := fresh("tilt"); ok {
+		s.Tilt = roundTo(v, 2)
+		overridden = true
+	}
+	if w, ok := fresh("wear"); ok && w > 0 {
+		s.Vibration = roundTo(s.Vibration+w*4.2, 3)
+		s.Temperature = roundTo(s.Temperature+w*6.0, 2)
+		overridden = true
+	}
+	if overridden {
+		vibPenalty := math.Max(0, s.Vibration-4.5) * 9
+		tempPenalty := math.Max(0, s.Temperature-75) * 2.2
+		tiltPenalty := math.Max(0, s.Tilt-2) * 3
+		s.Health = roundTo(math.Max(0, math.Min(100, 100-vibPenalty-tempPenalty-tiltPenalty)), 1)
+	}
 }
 
 // roundTo 四舍五入到指定小数位。
