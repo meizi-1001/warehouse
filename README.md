@@ -60,6 +60,7 @@ node single/_build/build-single-app.mjs   # 零依赖一键重新生成 single/i
 - **运动学、三维对齐与菜单保活**：修正反向瞬时急停与邻车起步抢占制动空间问题，新增端部盲区库存自动接力中转倒垛并泛化支持同跨多车；调整三维库位鞍座垫块（`80 mm`）与板坯悬挂基准，消除地面穿模与起吊高度跳变；演示外壳（含单文件版）改为多 `iframe` 保活切换，切页不丢仿真进度、不重复加载 60 MB glTF 模型。
 - **前后端联调与 Go 网关修复**：修复 `HttpSource` SSE 断线未关流导致的「SSE + 轮询」双倍推帧，以及从真实后端切回内置仿真时三维库区未还原的问题；修复 Go 后端（`twin.go` / `twin/core`）传感器滑窗 `Latest` 误取排序后最大值的问题，将 `sensor_ingest` 10 秒内上报值实时融合进遥测帧，并为每个 SSE 连接分配独立 `StreamCursor`（解决多标签页并发打开时帧序号跳号误报丢包与事件互抢问题）。
 - **零依赖单文件构建**：`single/_build/build-single.mjs` 新增内置零依赖 ESM 打包器（含 `node:vm` 语法校验），在本机无外部 `mini-wms / rolldown` 环境下也可直接执行 `node single/_build/build-single-app.mjs` 一键重打包。
+- **3D 装配场景与坐标调试完整资源恢复**：合并 `main` 分支补传的 23 个 glTF 装配模型文件（`transfer_trolley`、`truck`、`unit_type1~4`、`vehicle` / `vehicle_small`）并从仓库根目录规范归位至 `digital-twin/models/`（同时清理根目录重复上传副本）；补齐官方 `three@0.160.0`（含 `GLTFLoader`、`DRACOLoader`、`OrbitControls`、`BufferGeometryUtils`）与 `draco/` 解码器（共 9 个运行库文件），使 `warehouse-3d.html`（`844/844` 模型加载）与 `warehouse-debug.html` 完整恢复渲染。
 
 ## 一、接入外部 mini-wms 工程
 
