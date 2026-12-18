@@ -234,6 +234,12 @@
             border-radius: 6px;
             margin-bottom: 6px;
             background: #16162e;
+            cursor: pointer;
+            transition: border-color 0.15s, background 0.15s;
+        }
+        #twin-panel .crane-card:hover {
+            border-color: #4facfe;
+            background: #1e2246;
         }
         #twin-panel .crane-card .code { color: #fff; font-weight: 600; }
         #twin-panel .crane-card .coord { color: #aab; font-family: monospace; margin-top: 2px; }
@@ -517,18 +523,20 @@ function envFace(srcCanvas, rot, pos) {
     scene.add(m);
     return m;
 }
-const envImg = new Image();
-envImg.src = '/desert.png';
-envImg.onload = function () {
-    envCtx.drawImage(envImg, 0, 0);
-    const h = ENV_SIZE / 2;
-    envFace(envCell(0, ENV_CELL),            [0, Math.PI / 2, 0],     [-h, 0, 0]);      // 列0 左 → -X
-    envFace(envCell(ENV_CELL, ENV_CELL),     [0, 0, 0],                [0, 0, -h]);      // 列1 后 → -Z（垂直 XOZ）
-    envFace(envCell(2 * ENV_CELL, ENV_CELL), [0, -Math.PI / 2, 0],     [h, 0, 0]);       // 列2 右 → +X
-    envFace(envCell(3 * ENV_CELL, ENV_CELL), [0, Math.PI, 0],          [0, 0, h]);       // 列3 前 → +Z
-    envFace(envCell(ENV_CELL, 0),            [Math.PI / 2, 0, 0],      [0, h, 0]);       // 顶 → +Y
-    envFace(envCell(ENV_CELL, 2 * ENV_CELL), [-Math.PI / 2, 0, 0],     [0, -h, 0]);      // 底 → -Y
-};
+if (window.WMS_ENV_SKY_URL) {
+    const envImg = new Image();
+    envImg.src = window.WMS_ENV_SKY_URL;
+    envImg.onload = function () {
+        envCtx.drawImage(envImg, 0, 0);
+        const h = ENV_SIZE / 2;
+        envFace(envCell(0, ENV_CELL),            [0, Math.PI / 2, 0],     [-h, 0, 0]);      // 列0 左 → -X
+        envFace(envCell(ENV_CELL, ENV_CELL),     [0, 0, 0],                [0, 0, -h]);      // 列1 后 → -Z（垂直 XOZ）
+        envFace(envCell(2 * ENV_CELL, ENV_CELL), [0, -Math.PI / 2, 0],     [h, 0, 0]);       // 列2 右 → +X
+        envFace(envCell(3 * ENV_CELL, ENV_CELL), [0, Math.PI, 0],          [0, 0, h]);       // 列3 前 → +Z
+        envFace(envCell(ENV_CELL, 0),            [Math.PI / 2, 0, 0],      [0, h, 0]);       // 顶 → +Y
+        envFace(envCell(ENV_CELL, 2 * ENV_CELL), [-Math.PI / 2, 0, 0],     [0, -h, 0]);      // 底 → -Y
+    };
+}
 
 let center = new THREE.Vector3(0, 0, 0);
 const centerModels = FIXED_MODELS.slice(0, 12);
@@ -1040,16 +1048,25 @@ function unbindAssembly(id) {
 // ===== UI：总成列表 =====
 const assemblyListEl = document.getElementById('assembly-list');
 
-// 总成列表（含层级缩进）
+// 总成列表（含层级缩进；连上孪生数据源后只列出实际在线的行车总成）
 function refreshAssemblyList() {
     assemblyListEl.innerHTML = '';
+    const activeMap = {};
+    const hasTwinCranes = TWIN.connected && TWIN.cranes && TWIN.cranes.length > 0;
+    if (hasTwinCranes) {
+        TWIN.cranes.forEach(function(c, idx) {
+            activeMap[WMS_SCENE_CONFIG.twin.assemblyName(c.craneCode, idx)] = c.craneCode;
+        });
+    }
     function render(a, depth) {
+        if (depth === 0 && hasTwinCranes && !activeMap[a.name]) return;
         const row = document.createElement('div');
         row.className = 'a-item' + (selectedAssemId === a.id ? ' active' : '');
         row.style.paddingLeft = (12 + depth * 16) + 'px';
         var tag = '<span class="tag">静止</span>';
-        if (TWIN.connected) tag = '<span class="tag">📡 实时</span>';
-        row.innerHTML = '<span class="aname">' + a.name + '</span>' + tag;
+        if (TWIN.connected) tag = '<span class="tag">' + (TWIN.source === 'mock' ? '⚙️ 仿真' : '📡 实时') + '</span>';
+        const codeSuffix = activeMap[a.name] ? (' · ' + activeMap[a.name]) : '';
+        row.innerHTML = '<span class="aname">' + a.name + codeSuffix + '</span>' + tag;
         row.addEventListener('click', function() { selectAssembly(a.id); });
         assemblyListEl.appendChild(row);
         // 子总成递归
@@ -1214,6 +1231,10 @@ const TWIN = {
     enabled: true,
     pollMs: WMS_SCENE_CONFIG.twin.pollMs,
     connected: false,
+    source: 'wms',  // 'wms' = 真实后端；'mock' = 内置仿真回退
+    _sawMockHeader: false,
+    _clientSim: null,
+    _craneKey: '',
     cranes: [],
     locations: [],
     bays: [],
@@ -1259,16 +1280,115 @@ const TWIN = {
             body: JSON.stringify(body || {})
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
+        if (res.headers.get('x-twin-source') === 'mock') TWIN._sawMockHeader = true;
         return res.json();
+    },
+    ensureClientSim: async function() {
+        if (TWIN._clientSim) return TWIN._clientSim;
+        if (!window.MOCK_DB) {
+            await new Promise(function(resolve) {
+                const s = document.createElement('script');
+                s.src = './data/mock-db.js';
+                s.onload = resolve;
+                s.onerror = resolve;
+                document.head.appendChild(s);
+            });
+        }
+        const db = window.MOCK_DB || { meta: {}, slots: [] };
+        const br = (db.meta && db.meta.bayRange) || { xStart: 18700, xEnd: 493700, yStart: 209000, yEnd: 244000 };
+        const bays = [{ id: 1, code: String((db.meta && db.meta.bayCode) || '1'), name: String((db.meta && db.meta.bayName) || '1跨'), xStart: br.xStart, xEnd: br.xEnd, yStart: br.yStart, yEnd: br.yEnd }];
+        const locations = (db.slots || []).map(function(s, i) {
+            return { id: i + 1, code: s.code, category: s.category || '库内', xStart: s.x, yStart: s.y, zStart: s.z || 0 };
+        });
+        const inner = locations.filter(function(l) { return l.category === '库内'; });
+        const stepLabels = ['空钩寻址', '空钩下降', '夹钳闭合', '重钩起升', '重钩平移', '重钩下降', '夹钳张开', '空钩回升'];
+        let seq = 1001, seed = 20261218, lastAt = performance.now();
+        function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 0x100000000; }
+        function pick(xMin, xMax, ex) {
+            const p = inner.filter(function(s) { return s.xStart >= xMin && s.xStart <= xMax && s.code !== ex; });
+            return p.length ? p[Math.floor(rnd() * p.length)] : { code: '1-3-080', xStart: (xMin + xMax) >> 1, yStart: 228010 };
+        }
+        function mk(code, x, y, zMin, zMax) {
+            return { craneCode: code, x: x, y: y, z: 4000, opening: 2000, loaded: false, auto: true, ready: true, requestOrder: false, directorAction: '', zMin: zMin, zMax: zMax, rest: 0, order: null };
+        }
+        function assign(c) {
+            const f = pick(Math.max(c.zMin, c.x - 55000), Math.min(c.zMax, c.x + 55000), '');
+            let t = pick(c.zMin, c.zMax, f.code);
+            for (let k = 0; k < 10; k++) {
+                const cand = pick(c.zMin, c.zMax, f.code);
+                const d = Math.abs(cand.xStart - f.xStart);
+                if (d >= 24000 && d <= 78000) { t = cand; break; }
+            }
+            c.order = { id: seq++, step: 0, fromX: f.xStart, fromY: f.yStart, toX: t.xStart, toY: t.yStart };
+            c.requestOrder = false;
+        }
+        const cs = [mk('1-1', 182000, 228010, 95000, 250000), mk('1-2', 302000, 225010, 255000, 415000)];
+        assign(cs[0]); assign(cs[1]);
+        function mv(a, b, m) { return Math.abs(b - a) <= m ? b : a + Math.sign(b - a) * m; }
+        function stepOne(c, dt, o) {
+            c.directorAction = '';
+            if (!c.order) { c.rest -= dt; if (c.rest <= 0) assign(c); return; }
+            const ord = c.order;
+            if (ord.step === 0 || ord.step === 4) {
+                const tx = ord.step === 0 ? ord.fromX : ord.toX, ty = ord.step === 0 ? ord.fromY : ord.toY;
+                let nx = mv(c.x, tx, 2400 * dt);
+                if (o) {
+                    const left = c.craneCode < o.craneCode;
+                    const g1 = left ? (o.x - nx) : (nx - o.x), g0 = left ? (o.x - c.x) : (c.x - o.x);
+                    if (g1 < 22000 && g1 < g0) { nx = c.x; c.directorAction = '防撞避让'; }
+                }
+                c.x = nx; c.y = mv(c.y, ty, 1400 * dt);
+                if (Math.abs(c.x - tx) < 15 && Math.abs(c.y - ty) < 15) { c.x = tx; c.y = ty; ord.step++; }
+            } else if (ord.step === 1 || ord.step === 5) {
+                c.z = mv(c.z, 0, 1800 * dt); if (c.z <= 5) { c.z = 0; ord.step++; }
+            } else if (ord.step === 2) {
+                c.opening = mv(c.opening, 100, 1500 * dt); if (c.opening <= 105) { c.opening = 100; c.loaded = true; ord.step = 3; }
+            } else if (ord.step === 3) {
+                c.z = mv(c.z, 4000, 1800 * dt); if (c.z >= 3995) { c.z = 4000; ord.step = 4; }
+            } else if (ord.step === 6) {
+                c.opening = mv(c.opening, 2000, 1500 * dt); if (c.opening >= 1995) { c.opening = 2000; c.loaded = false; ord.step = 7; }
+            } else if (ord.step === 7) {
+                c.z = mv(c.z, 4000, 1800 * dt); if (c.z >= 3995) { c.z = 4000; c.order = null; c.requestOrder = true; c.rest = 1.0; }
+            }
+        }
+        TWIN._clientSim = {
+            snapshot: function() {
+                const now = performance.now(), dt = Math.min(0.5, Math.max(0, (now - lastAt) / 1000));
+                lastAt = now;
+                stepOne(cs[0], dt, cs[1]); stepOne(cs[1], dt, cs[0]);
+                return [
+                    cs.map(function(c) {
+                        return {
+                            craneCode: c.craneCode, x: Math.round(c.x), y: Math.round(c.y), z: Math.round(c.z),
+                            opening: Math.round(c.opening), loaded: c.loaded, auto: true, ready: true,
+                            requestOrder: c.requestOrder, directorAction: c.directorAction,
+                            currentOrder: c.order ? { id: c.order.id, step: c.order.step, status: stepLabels[c.order.step] || '执行中', fromX: c.order.fromX, fromY: c.order.fromY, toX: c.order.toX, toY: c.order.toY } : null
+                        };
+                    }),
+                    locations,
+                    bays
+                ];
+            }
+        };
+        return TWIN._clientSim;
     },
     poll: async function() {
         try {
             const api = WMS_SCENE_CONFIG.twin.api;
-            const [cranes, locations, bays] = await Promise.all([
-                TWIN.post(api.cranes, {}),
-                TWIN.post(api.locations, {}),
-                TWIN.post(api.bays, {})
-            ]);
+            let cranes, locations, bays;
+            TWIN._sawMockHeader = false;
+            try {
+                [cranes, locations, bays] = await Promise.all([
+                    TWIN.post(api.cranes, {}),
+                    TWIN.post(api.locations, {}),
+                    TWIN.post(api.bays, {})
+                ]);
+                TWIN.source = TWIN._sawMockHeader ? 'mock' : 'wms';
+            } catch (_netErr) {
+                const sim = await TWIN.ensureClientSim();
+                [cranes, locations, bays] = sim.snapshot();
+                TWIN.source = 'mock';
+            }
             TWIN.cranes = cranes || [];
             // 移动判定 + 插值动画锚点：本轮相对上一轮位置差 > moveEps（毫米）视为「正在移动」；
             // 同时为每部行车记录插值动画 from（上一轮位置）→ to（本轮位置），
@@ -1320,10 +1440,12 @@ const TWIN = {
             repositionOrbitFromBay();                      // Phase3：orbit 从跨尺寸生成
             rebuildSaddlesFromLocations(TWIN.locations);   // Phase3：鞍座从库位生成
             repositionAnchoredFromLocations(TWIN.locations); // Phase3：机组/车辆静态锚点从库位定位
-            if (!TWIN.connected) {
+            const craneKey = TWIN.source + '|' + TWIN.cranes.map(function(c) { return c.craneCode; }).join(',');
+            if (!TWIN.connected || craneKey !== TWIN._craneKey) {
                 TWIN.connected = true;
-                refreshAssemblyList(); // 左侧列表标签切到「实时」
-                console.log('🛰️ 数字孪生已连接：' + TWIN.cranes.length + ' 部行车');
+                TWIN._craneKey = craneKey;
+                refreshAssemblyList(); // 左侧列表标签同步在线行车与数据源
+                console.log('🛰️ 数字孪生已连接（' + TWIN.source + '）：' + TWIN.cranes.length + ' 部行车');
             }
             TWIN.lastUpdate = Date.now();
             TWIN.error = null;
@@ -1409,11 +1531,14 @@ function orbitAnchor(end) {
     const b = TWIN.bays[0];
     if (b.xStart == null || b.xEnd == null || b.yStart == null || b.yEnd == null) return null;
     const isB = end === 'B';
+    // 注意：orbit_end / orbit_top 的 glTF 建模原点位于轨道左端头（3D x=3m，局部 X 延伸 -7..+832m 覆盖全跨），
+    // 而非跨 X 中心；固定 x=3 / backX=3000 既保证轨道覆盖整条 18.7~493.7m 跨区，
+    // 又满足 anc.x + (l.xStart - anc.backX)/1000 === l.xStart/1000，与鞍座/行车世界坐标严格一致。
     return {
-        x: ((b.xStart + b.xEnd) / 2) / 1000,                // 3D 原点 X（跨 X 中心）
-        z: (isB ? b.yEnd : b.yStart) / 1000 - TWIN.centerZ, // 3D 原点 Z（对应端头底部）
-        backX: (b.xStart + b.xEnd) / 2,                     // 后端原点 X（毫米）
-        backY: isB ? b.yEnd : b.yStart                      // 后端原点 Y（毫米）
+        x: 3,                                                // 3D 轨道左端头原点 X（米）
+        z: (isB ? b.yEnd : b.yStart) / 1000 - TWIN.centerZ,  // 3D 原点 Z（对应端头底部）
+        backX: 3000,                                         // 后端对应参考 X（毫米）
+        backY: isB ? b.yEnd : b.yStart                       // 后端原点 Y（毫米）
     };
 }
 
@@ -1421,28 +1546,27 @@ function orbitAnchor(end) {
 function repositionOrbitFromBay() {
     const a = orbitAnchor();
     if (!a) return;
+    const endA = findPartByLabel('端头A');
+    const endB = findPartByLabel('端头B');
+    const top = findPartByLabel('顶部');
+    if (!endA || !endB || !top) return; // 等大体积轨道模型加载完成后再锁定指纹定位
     const b = TWIN.bays[0];
     const cx = a.x;
     const zMin = a.z;
     const zMax = b.yEnd / 1000 - TWIN.centerZ; // 跨宽上沿
     const span = zMax - zMin;                  // 跨宽（米）
     // 指纹比对：跨尺寸未变就不重定位；运行中跨数据变化会自动跟随（不再是一次性锁）
-    const key = cx.toFixed(2) + '|' + span.toFixed(2);
+    const key = cx.toFixed(2) + '|' + zMin.toFixed(2) + '|' + span.toFixed(2);
     if (key === TWIN._orbitKey) return;
     TWIN._orbitKey = key;
-    [['端头A', zMin], ['端头B', zMax]].forEach(function(pair) {
-        const p = findPartByLabel(pair[0]);
-        if (p) p.model.position.set(cx, 0, pair[1]);
-    });
-    const top = findPartByLabel('顶部');
-    if (top) {
-        // 顶部梁绕 X 转了 270°，本地 Y 轴映射到世界 Z——按世界跨度缩放本地 Y 覆盖跨宽
-        const box = new THREE.Box3().setFromObject(top.model);
-        const len = box.max.z - box.min.z; // 模型当前世界 Z 跨度
-        if (len > 0.01) top.model.scale.y = span / len;
-        top.model.position.set(cx, 18, (zMin + zMax) / 2);
-    }
-    console.log('🛰️ 轨道已按跨尺寸定位：X中心=' + cx.toFixed(1) + 'm · 宽=' + span.toFixed(1) + 'm');
+    endA.model.position.set(cx, 0, zMin);
+    endB.model.position.set(cx, 0, zMax);
+    // 顶部梁绕 X 转了 270°，本地 Y 轴映射到世界 Z——按世界跨度比例修正 scale.y 覆盖跨宽
+    const box = new THREE.Box3().setFromObject(top.model);
+    const len = box.max.z - box.min.z; // 模型当前世界 Z 跨度
+    if (len > 0.01) top.model.scale.y *= span / len;
+    top.model.position.set(cx, 18, (zMin + zMax) / 2);
+    console.log('🛰️ 轨道已按跨尺寸定位：左端X=' + cx.toFixed(1) + 'm · 宽=' + span.toFixed(1) + 'm');
 }
 
 // 静态锚点模型按后端库位定位（料口/车辆等）：从库位数据取坐标，网页怎么摆、3D 就怎么摆。
@@ -1576,14 +1700,22 @@ function renderTwinPanel() {
     if (!TWIN.cranes.length) { body.innerHTML = '<div class="twin-muted">无行车数据</div>'; return; }
     const d = new Date(TWIN.lastUpdate);
     const ts = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
-    body.innerHTML = '<div class="twin-muted" style="margin-bottom:4px">📡 实时 · 更新 ' + ts + ' · ' + TWIN.cranes.length + ' 行车</div>' +
+    const srcText = TWIN.source === 'mock' ? '⚙️ 内置仿真' : '📡 WMS 实时';
+    body.innerHTML = '<div class="twin-muted" style="margin-bottom:4px">' + srcText + ' · 更新 ' + ts + ' · ' + TWIN.cranes.length + ' 行车（点击聚焦）</div>' +
         twinCards(TWIN.cranes);
+    body.querySelectorAll('.crane-card[data-crane]').forEach(function(card, idx) {
+        card.addEventListener('click', function() {
+            const code = card.getAttribute('data-crane');
+            const assem = findAssemblyByName(WMS_SCENE_CONFIG.twin.assemblyName(code, idx));
+            if (assem) selectAssembly(assem.id);
+        });
+    });
 }
 
 function twinCards(cranes) {
     return cranes.map(function(c) {
         const isBusy = !(c.auto && c.ready && c.requestOrder);
-        return '<div class="crane-card">' +
+        return '<div class="crane-card" data-crane="' + c.craneCode + '" title="点击聚焦行车 ' + c.craneCode + '">' +
             '<div class="code">' + c.craneCode + '<span style="float:right;color:' + (c.loaded ? '#fbbf24' : '#64748b') + '">' + (c.loaded ? '●载货' : '○空钩') + '</span></div>' +
             '<div class="coord" style="color:#667">' + (c._moving ? '移动中' : '静止') + ' · ' + (isBusy ? '执行中' : '就绪') + (c.directorAction ? ' · 避让:' + c.directorAction : '') + '</div>' +
             '<div class="coord">x=' + c.x + ' · y=' + c.y + ' · z=' + c.z + ' · 开度=' + c.opening + '</div>' +
@@ -1697,9 +1829,7 @@ function driveTwin() {
             }
             a._lastLoaded = false;
             a._lastOrd = null;
-            if (!a._dropAnim) return; // 无指令且无放卷动画：行车静止在当前位置，坐标不驱动
-        }
-        if (a._lastLoaded !== c.loaded) {
+        } else if (a._lastLoaded !== c.loaded) {
             // 放卷动作链：loaded true→false 时前端主动补播动画（抓夹张开 + 吊钩下降放卷 + 空钩回升），
             // 速度快但保证可见——避免 poll 间隙错过后端 step5 下降→step6 松开→step7 回升的真实序列
             if (a._lastLoaded && !c.loaded && !a._dropAnim) {
