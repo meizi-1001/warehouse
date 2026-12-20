@@ -199,6 +199,7 @@ export class TwinScene {
       this.disposeTree(rec.group);
     });
     this.cranes.clear();
+    this.followCode = null;
     (warehouse.cranes ?? []).forEach(c => root.add(this.buildCrane(c)));
 
     this.controls.target.set(0, 6, 0);
@@ -306,9 +307,16 @@ export class TwinScene {
       const trolleyY = 14;
       rec.trolley.position.set(0, trolleyY - 0.6, trolleyZ);
 
-      // ③ 吊具：挂在下面，只有升降（Z 轴），随小车横向跟随
+      // ③ 吊具：随小车横移，按起升高度和回转角更新
       const spreaderY = c.z * MM + 0.45;
       rec.spreader.position.set(0, spreaderY, trolleyZ);
+      const yaw = THREE.MathUtils.degToRad(c.rotation ?? 0);
+      rec.spreader.rotation.y = yaw;
+      if (this.followCode === c.code) {
+        const dx = rec.group.position.x - this.controls.target.x;
+        this.camera.position.x += dx;
+        this.controls.target.x += dx;
+      }
       const halfOpen = Math.max(c.opening, 60) * MM * 0.5;
       rec.jawL.position.z = -halfOpen - 0.16;
       rec.jawR.position.z = halfOpen + 0.16;
@@ -325,7 +333,9 @@ export class TwinScene {
       ];
       corners.forEach(([dx, dz], i) => {
         pos.setXYZ(i * 2, dx, top, trolleyZ + dz);
-        pos.setXYZ(i * 2 + 1, dx * 0.4, bottom, trolleyZ + dz * 0.4);
+        const x = dx * Math.cos(yaw) + dz * Math.sin(yaw);
+        const z = dz * Math.cos(yaw) - dx * Math.sin(yaw);
+        pos.setXYZ(i * 2 + 1, x * 0.4, bottom, trolleyZ + z * 0.4);
       });
       pos.needsUpdate = true;
       rec.ropes.geometry.computeBoundingSphere();
@@ -354,17 +364,21 @@ export class TwinScene {
       const thickHalf = (m.thickness ?? 220) * 0.5;
       const saddleTop = 80;
       let world;
+      mesh.rotation.y = 0;
       if (m.onCrane) {
         const craneCode = (m.locationCode ?? '').replace('CRANE-', '');
         const c = (frame.cranes ?? []).find(x => x.code === craneCode);
+        mesh.rotation.y = THREE.MathUtils.degToRad(c?.rotation ?? 0);
         const liftBase = Math.max(saddleTop, (c ? c.z : 300) - 220);
         world = this.toWorld(c ? c.x : m.x, c ? c.y : m.y, liftBase + thickHalf);
       } else {
         world = this.toWorld(m.x, m.y, (m.z ?? 0) + saddleTop + thickHalf);
       }
-      mesh.position.x += (world.x - mesh.position.x) * k;
-      mesh.position.y += (world.y - mesh.position.y) * k;
-      mesh.position.z += (world.z - mesh.position.z) * k;
+      if (m.onCrane) {
+        const carrier = this.cranes.get((m.locationCode ?? '').slice(6));
+        if (carrier) world.x = carrier.group.position.x;
+      }
+      mesh.position.copy(world);
 
       const color = STATUS_COLOR[m.status] ?? 0x8fb3cf;
       mesh.material.color.lerp(new THREE.Color(color), 0.12);
@@ -398,7 +412,8 @@ export class TwinScene {
   focusCrane(code) {
     const rec = this.cranes.get(code);
     if (!rec) return;
-    this.controls.target.set(rec.group.position.x, 6, rec.group.position.z);
+    this.followCode = this.followCode === code ? null : code;
+    this.controls.target.set(this.followCode ? rec.group.position.x : 0, 6, 0);
     this.controls.update();
   }
 

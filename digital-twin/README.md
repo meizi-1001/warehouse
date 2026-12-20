@@ -29,7 +29,7 @@ digital-twin/
 ```powershell
 # 方式 1：双击 start.cmd（会自动起服务并打开浏览器）
 # 方式 2：命令行
-cd F:\机创赛\digital-twin
+Set-Location digital-twin  # 从仓库根目录运行
 node serve.mjs            # 本机  http://127.0.0.1:7788/index.html
 node serve.mjs --lan      # 局域网，控制台打印 http://192.168.x.x:7788/index.html
 node serve.mjs 8080       # 换端口
@@ -50,14 +50,14 @@ node serve.mjs 8080       # 换端口
 
 - 直达参数：`?page=scene` / `?page=db` / `?page=twin` / `?page=debug`
 - 顶栏右侧「打开完整后台」→ `http://localhost:19127/`（原 Vue 后台，需后端）
-- 3D 场景模型大（54 MB），切到该页时会显示「正在加载 3D 模型（约 60 MB）…」
+- 3D 场景模型大（54 MB），切到该页时会显示「正在加载 3D 模型（约 54 MiB）…」
 
 ## 三、各页面要点
 
 | 页面 | 说明 |
 |---|---|
-| ① 3D场景 | 21 个 glTF 装配模型；three 0.160 + Draco；后端未启动时自动回退至内置 WMS/PLC 8 步仿真（双车 804 库位夹卷吊运 + 点击卡片跟车聚焦），真实后端启动后自动切换反代 |
-| ② 数据库展示 | 6 个统计卡 + 4 张表（材料/库位/行车/指令）+ 搜索 + 分页 + 导出 CSV；数据为**演示数据**（库位/行车取真实配置，材料/指令合成），换真数据的改法见 `..\README-2.0.md` §4.4 |
+| ① 3D场景 | 21 个 glTF 装配模型；three 0.160 + Draco；后端未启动时自动回退至内置 WMS/PLC 8 步仿真（初始 805 个占位鞍座、双车夹卷、点击卡片聚焦），真实后端启动后自动切换反代 |
+| ② 数据库展示 | 6 个统计卡 + 4 张表（材料/库位/行车/指令）+ 搜索 + 分页 + 导出 CSV；数据为**演示数据**（库位/行车为项目配置样本，材料/指令合成），换真数据的改法见 `..\README-2.0.md` §4.4 |
 | ③ 数字孪生驾驶舱 | 三维库区 + 实时映射 + 多物理量 + KPI + 参数优化 + 传感器互动 + 时间轴回放；默认内置仿真引擎，点「接入真实后端」或加 `?http=1` 切 WMS 实时 |
 | ④ 坐标调试 | 原「坐标调试 · 钢卷鞍座定位」页，代码未改 |
 
@@ -70,18 +70,17 @@ node serve.mjs 8080       # 换端口
 ## 五、自检与测试
 
 ```powershell
+node avoidance-test.mjs  # 双车 24 h、三车 120 s、接力、回转、倍速与回放
+node benchmark.mjs       # 单车预测和告警判定计时
 node smoke-test.mjs                                  # 内核冒烟（不需要浏览器）
-# 浏览器自检： http://127.0.0.1:7788/selfcheck.html  → 应显示 ok=1
+# 浏览器自检： http://127.0.0.1:7788/selfcheck.html  → 应显示 SELFCHECK_OK
 # 无人值守巡检： http://127.0.0.1:7788/index.html?page=twin&diag=1
 #   异常会以 [页面诊断] 打印到 serve.mjs 控制台
 ```
 
-## 六、重新生成演示数据
+## 六、演示数据
 
-```powershell
-cd F:\机创赛\digital-twin\_build
-node gen-mock-db.mjs "F:\实习\实习\mini-wms" "..\data\mock-db.js"
-```
+`data/mock-db.js` 为静态演示样本。内置驾驶舱从 `js/twin/scenario.js` 初始化，独立于数据库展示页。当前仓库没有台账生成器。
 
 ## 七、常见问题
 

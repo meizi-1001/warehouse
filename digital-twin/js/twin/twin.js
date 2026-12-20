@@ -1,16 +1,5 @@
 import { SLAB } from './scenario.js';
-/**
- * 数字孪生体（孪生侧）。
- *
- * 只做三件事，边界清晰：
- * 1) 映射：把现场遥测帧（frame）转为孪生体状态，含时钟对齐与时延补偿；
- * 2) 仿真：用物理模型预测「应该测到的值」，与实测值对比得到残差（=孪生体保真度）；
- * 3) 决策支撑：累计 KPI、健康度、告警，并给出参数优化建议（回写物理实体）。
- *
- * 注意：孪生体不直接写物理状态，所有"改变现场"的动作都必须走 engine/TwinEngine 的
- * createOrder / updateParams（真实系统中即 WMS 指令与 PLC 参数下发）。
- */
-
+// 接收仿真或网关遥测，计算振动残差并记录告警。各数据源独立维护状态。
 import { measureSensors, predictSensors, PHYSICS } from './physics.js';
 
 const MAX_HISTORY = 240;
@@ -29,14 +18,44 @@ export class DigitalTwin {
     this.lastIngestAt = 0;
     this.recording = []; // 运行数据录制（回放/离线迭代分析用）
     this.maxRecording = 1800;
-    this.suspendRecord = false; // 回放时不重复录制
-    this.replaying = false; // 回放冻结录制窗口，避免滑块漂移
+    this.replayWindow = null;
     this.options = options;
+  }
+
+  // 回放使用固定窗口，实时录制继续滚动。
+  beginReplay() {
+    this.replayWindow ??= this.recording.slice();
+    return this.replayWindow;
+  }
+
+  endReplay() {
+    this.replayWindow = null;
+  }
+
+  // 仅补齐短断档的连续图表值。原始遥测、事件、状态机和 CSV 不写入估算帧。
+  appendSample(sample, missing) {
+    const prev = this.history.at(-1);
+    if (missing > 0 && missing <= 10 && prev && sample.t >= prev.t) {
+      for (let i = 1; i <= missing; i++) {
+        const point = { ...prev, estimated: true };
+        const fraction = i / (missing + 1);
+        for (const key of ['t', 'simSec', 'temperature', 'current', 'power', 'energy', 'speed',
+          'vibration', 'residual', 'health', 'latency']) {
+          point[key] = prev[key] + (sample[key] - prev[key]) * fraction;
+        }
+        this.history.push(point);
+      }
+      this.pushEvent('warn', `图表已线性插补 ${missing} 帧，导出仅含接收帧`, this.frame.simNow);
+    } else if (missing > 0) {
+      this.pushEvent('warn', `遥测缺失 ${missing} 帧，跳过插补`, this.frame.simNow);
+    }
+    this.history.push(sample);
+    if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
   }
 
   /** 现场遥测 → 孪生体状态。 */
   ingest(frame, receivedAt = Date.now()) {
-    if (!frame || this.suspendRecord) return;
+    if (!frame) return;
     const wallDt = this.lastIngestAt ? Math.max((receivedAt - this.lastIngestAt) / 1000, 0.001) : 0.1;
     // 优先用现场给出的仿真步长（加速仿真时保证温度/能耗演化与仿真时间一致）
     const dt = frame.dtSim ?? wallDt;
@@ -52,9 +71,8 @@ export class DigitalTwin {
       const simTs = ev.simNow ?? (frame.source === 'engine' ? ev.ts : null);
       this.pushEvent(ev.level ?? 'info', ev.text, simTs);
     });
-    if (frame.seq && this.lastSeq && frame.seq - this.lastSeq > 1) {
-      this.pushEvent('warn', `遥测帧不连续（${this.lastSeq} → ${frame.seq}），已按时序插值补偿`, frame.simNow);
-    }
+    const missing = this.prevFrame?.source === frame.source && this.lastSeq && frame.seq
+      ? frame.seq - this.lastSeq - 1 : 0;
     this.lastSeq = frame.seq;
 
     // 逐车物理量推算
@@ -89,14 +107,10 @@ export class DigitalTwin {
 
     // 时序记录（图表 + 回放 + 离线分析）
     const sample = this.sample();
-    this.history.push(sample);
-    if (this.history.length > MAX_HISTORY) this.history.shift();
-    if (!this.replaying) {
-      const derivedSnap = {};
-      for (const [k, v] of Object.entries(derived)) derivedSnap[k] = { ...v };
-      this.recording.push({ t: frame.ts, simNow: frame.simNow ?? null, frame, derived: derivedSnap, sample: { ...sample } });
-      if (this.recording.length > this.maxRecording) this.recording.shift();
-    }
+    this.appendSample(sample, missing);
+    // 每帧均新建 derived 与 sample，录制后不再修改。
+    this.recording.push({ t: frame.ts, simNow: frame.simNow ?? null, frame, derived, sample });
+    if (this.recording.length > this.maxRecording) this.recording.shift();
   }
 
   /** 当前时刻的聚合读数（KPI + 物理量）。 */
@@ -144,7 +158,7 @@ export class DigitalTwin {
       }
     };
     if (measured.vibration > 6.5) raise(`${crane.code}-vib`, 'danger', `振动 ${measured.vibration.toFixed(2)} mm/s 超限，建议降速运行`);
-    else if (measured.vibration > 4.5) raise(`${crane.code}-vib`, 'warn', `振动 ${measured.vibration.toFixed(2)} mm/s 进入预警区（ISO 10816）`);
+    else if (measured.vibration > 4.5) raise(`${crane.code}-vib`, 'warn', `振动 ${measured.vibration.toFixed(2)} mm/s 进入预警区（仿真阈值）`);
     else this.alerts.delete(`${crane.code}-vib`);
 
     if (measured.temperature > 82) raise(`${crane.code}-temp`, 'danger', `电机温度 ${measured.temperature.toFixed(1)} ℃ 超限`);
@@ -154,16 +168,15 @@ export class DigitalTwin {
     if (measured.tilt > 4) raise(`${crane.code}-tilt`, 'warn', `吊具偏载 ${measured.tilt.toFixed(1)}° 超限，检查夹钳同步`);
     else this.alerts.delete(`${crane.code}-tilt`);
 
-    if (residualPct > 25) raise(`${crane.code}-res`, 'warn', `孪生模型残差 ${residualPct.toFixed(1)}% 异常升高，检测到未标定机械退化`);
+    if (residualPct > 25) raise(`${crane.code}-res`, 'warn', `孪生模型残差 ${residualPct.toFixed(1)}% 异常升高，请核对工况与预测基准`);
     else this.alerts.delete(`${crane.code}-res`);
   }
 
-  /** 在线标定同步：将当前实测退化状态纳入预测基准，消除已知偏差。 */
+  /** 把已知的模拟磨损同步给预测基准。 */
   calibrate(code) {
-    const targets = code ? [this.states.get(code)].filter(Boolean) : [...this.states.values()];
-    targets.forEach(st => {
-      st.calibratedWear = st.wear ?? 0;
-    });
+    for (const [key, st] of this.states) {
+      if (!code || key === code) st.calibratedWear = this.options.wearOf?.(key) ?? st.wear ?? 0;
+    }
   }
 
   pushEvent(level, text, simNow = null) {
@@ -197,7 +210,7 @@ export class DigitalTwin {
   /** 导出运行数据（CSV），供离线回归标定 / 答辩展示「数据驱动迭代」。 */
   exportCsv() {
     const head = 'time,simTimeSec,avgCycleSec,throughputTPH,utilizationPct,vibrationMmS,temperatureC,currentA,powerKw,healthPct,energyKwh,residualPct,latencyMs';
-    const rows = this.history.map(s =>
+    const rows = this.history.filter(s => !s.estimated).map(s =>
       [
         new Date(s.t).toISOString(),
         (s.simSec ?? 0).toFixed(2),

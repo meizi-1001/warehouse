@@ -1,3 +1,4 @@
+import { searchBatch } from '../twin/search.js';
 import { SLAB } from '../twin/scenario.js';
 /**
  * 驾驶舱 UI 层：负责把孪生体状态渲染成人能读的仪表盘，并把人的操作转成孪生体动作。
@@ -57,7 +58,7 @@ export class CockpitUI {
     this.legendPhysics = document.getElementById('physics-legend');
     this.legendPhysics.innerHTML = [
       ['#22d3ee', '振动 mm/s（车队均值）'],
-      ['#a78bfa', '孪生模型残差 %'],
+      ['#a78bfa', '车队平均残差 %'],
     ]
       .map(([c, t]) => `<span><i class="dot" style="background:${c}"></i>${t}</span>`)
       .join('');
@@ -130,7 +131,7 @@ export class CockpitUI {
       ['moves', '完成搬运', '次'],
       ['cycle', '平均节拍', 's'],
       ['throughput', '吞吐', 't/h'],
-      ['utilization', '行车利用率', '%'],
+      ['utilization', '当前忙碌率', '%'],
       ['energyPerTon', '吨钢能耗', 'kWh/t'],
       ['stock', '在库库存', '块'],
     ];
@@ -151,9 +152,44 @@ export class CockpitUI {
       </div>`,
     ).join('');
 
+    const result = document.getElementById('search-result');
+    const search = document.getElementById('btn-search');
+    const showDraft = params => {
+      this.draft = { ...params };
+      for (const def of OPTIMIZE_PARAMS) {
+        const value = this.draft[def.key];
+        wrap.querySelector(`[data-param="${def.key}"]`).value = value;
+        wrap.querySelector(`[data-val="${def.key}"]`).textContent = `${value} ${def.unit}`;
+      }
+      this.renderOptimizePreview();
+    };
+    search.addEventListener('click', async () => {
+      search.disabled = true;
+      result.hidden = false;
+      result.textContent = '正在比较固定四单的仿真结果…';
+      const draft = { ...this.draft };
+      const baseline = this.engine.params;
+      try {
+        const trial = await searchBatch(baseline);
+        if (this.sourceKind !== 'mock' || this.engine.params !== baseline ||
+          Object.keys(draft).some(key => this.draft[key] !== draft[key])) {
+          result.hidden = true;
+          return;
+        }
+        if (!trial) {
+          result.textContent = '基准工况未完成，无法比较';
+          return;
+        }
+        showDraft(trial.best.params);
+        result.textContent = `双车四单用时 ${trial.base.seconds} → ${trial.best.seconds} s，电量 ${trial.base.energy.toFixed(2)} → ${trial.best.energy.toFixed(2)} kWh。候选参数待采纳。`;
+      } finally {
+        search.disabled = this.sourceKind === 'http';
+      }
+    });
     wrap.querySelectorAll('input[type=range]').forEach(input => {
       input.addEventListener('input', () => {
         const key = input.dataset.param;
+        result.hidden = true;
         this.draft[key] = Number(input.value);
         const def = OPTIMIZE_PARAMS.find(p => p.key === key);
         wrap.querySelector(`[data-val="${key}"]`).textContent = `${input.value} ${def.unit}`;
@@ -163,17 +199,12 @@ export class CockpitUI {
 
     document.getElementById('btn-adopt').addEventListener('click', () => {
       if (this.onAdopt?.({ ...this.draft }) === false) return;
+      result.hidden = true;
       this.toast('ok', '仿真参数已更新');
     });
     document.getElementById('btn-reset-opt').addEventListener('click', () => {
-      this.draft = { ...this.engine.params };
-      wrap.querySelectorAll('input[type=range]').forEach(input => {
-        const key = input.dataset.param;
-        input.value = this.draft[key];
-        const def = OPTIMIZE_PARAMS.find(p => p.key === key);
-        wrap.querySelector(`[data-val="${key}"]`).textContent = `${input.value} ${def.unit}`;
-      });
-      this.renderOptimizePreview();
+      result.hidden = true;
+      showDraft(this.engine.params);
     });
 
     this.renderOptimizePreview();
@@ -203,6 +234,8 @@ export class CockpitUI {
     document.getElementById('opt-compare').innerHTML = `
       <div class="line"><span>预期平均节拍</span><b>${base.cycleSec.toFixed(1)} s → ${next.cycleSec.toFixed(1)} s ${delta(base.cycleSec, next.cycleSec)}</b></div>
       <div class="line"><span>单次搬运能耗</span><b>${base.energyKwh.toFixed(2)} → ${next.energyKwh.toFixed(2)} kWh ${delta(base.energyKwh, next.energyKwh)}</b></div>
+      <div class="line"><span>估算电费</span><b>${base.energyCost.toFixed(3)} → ${next.energyCost.toFixed(3)} 元 ${delta(base.energyCost, next.energyCost)}</b></div>
+      <div class="line"><span>估算碳排放</span><b>${base.carbonKg.toFixed(3)} → ${next.carbonKg.toFixed(3)} kg CO₂ ${delta(base.carbonKg, next.carbonKg)}</b></div>
       <div class="line"><span>折算吨钢能耗</span><b>${energyPerTon(base).toFixed(2)} → ${energyPerTon(next).toFixed(2)} kWh/t</b></div>
       <div class="line"><span>工况样本</span><b>ΔX ${(sample.dx / 1000).toFixed(0)} m · ΔY ${(sample.dy / 1000).toFixed(0)} m · ${sample.loadT.toFixed(1)} t</b></div>`;
   }
@@ -227,7 +260,7 @@ export class CockpitUI {
         <button type="button" class="btn ghost" data-inject="loss">链路丢包</button>
         <button type="button" class="btn ghost" data-action="calibrate" title="将当前退化状态同步为孪生预测新基准">在线标定</button>
       </div>
-      <p class="tip">磨损/冲击会使实测偏离标称预测、残差升高；点击「在线标定」可更新孪生基准，把磨损拖回 0% 可清除故障。</p>`;
+      <p class="tip">在线标定将当前模拟磨损同步至预测基准。把磨损调回 0% 可清除磨损和偏载。</p>`;
 
     const select = box.querySelector('#sensor-crane');
     select.innerHTML = [...this.craneEls.keys()].map(c => `<option value="${c}">${c}</option>`).join('');
@@ -275,6 +308,10 @@ export class CockpitUI {
 
     const spacing = document.getElementById('crane-spacing');
     const kpi = frame.kpi;
+    if (this.sourceKind === 'mock' && !snapshot && this.previewMoves !== kpi?.moves) {
+      this.previewMoves = kpi?.moves;
+      this.renderOptimizePreview();
+    }
     spacing.hidden = !Number.isFinite(kpi?.gap);
     if (!spacing.hidden) {
       const meters = mm => (mm / 1000).toFixed(2);
@@ -330,6 +367,8 @@ export class CockpitUI {
         ['起升', (crane?.z ?? 0).toString(), 'mm'],
         ['健康度', sel.health.toFixed(0), '%'],
         ['偏载', sel.tilt.toFixed(1), '°'],
+        ['单车残差', sel.residualPct.toFixed(1), '%'],
+        ['吊具转角', fmt(crane?.rotation, 1), '°'],
       ];
       sv.innerHTML = cells
         .map(([k, v, u]) => `<div class="sv"><div class="k">${k}</div><div class="v">${v}<span class="u">${u}</span></div></div>`)
@@ -413,6 +452,15 @@ export class CockpitUI {
     el.textContent = kind === 'http' ? 'mini-wms 实时' : '仿真引擎';
     el.title = detail ?? '';
     const isHttp = kind === 'http';
+    document.getElementById('card-opt').hidden = isHttp;
+    // 联机模式仍可选择观测设备，隐藏仅供内置仿真使用的操作。
+    document.querySelectorAll('#sensor-io > :not(.io-row)').forEach(control => {
+      control.style.display = isHttp ? 'none' : '';
+    });
+    document.getElementById('btn-search').disabled = isHttp;
+    document.querySelectorAll('#sensor-io input, #sensor-io button').forEach(control => {
+      control.disabled = isHttp;
+    });
     document.querySelectorAll('#speed-seg button').forEach(b => {
       b.disabled = isHttp;
       b.title = isHttp ? '真实后端流固定为 1× 实时速率' : '';

@@ -2,6 +2,22 @@
  * 演示内核冒烟测试：不依赖浏览器，验证物理引擎 / 孪生体 / 优化器能否跑通并输出合理数值。
  * 运行： node smoke-test.mjs   （在本目录下执行）
  */
+import assert from 'node:assert/strict';
+
+import { readFile } from 'node:fs/promises';
+
+// 读取样本数据，不执行页面脚本。检查台账和驾驶舱两个独立场景的统计口径。
+const source = await readFile(new URL('./data/mock-db.js', import.meta.url), 'utf8');
+const db = JSON.parse(source.split('window.MOCK_DB = ')[1].trim().replace(/;$/, ''));
+assert.deepEqual([db.slots.length, db.materials.length, db.cranes.length, db.orders.length], [804, 498, 2, 28]);
+const { xStart, xEnd, yStart, yEnd } = db.meta.bayRange;
+assert.deepEqual([xEnd - xStart, yEnd - yStart], [475000, 35000]);
+for (const slab of db.materials) {
+  const kg = Math.round(slab.width * slab.length * slab.thickness * 7850 / 1e9);
+  assert.equal(slab.weight, kg, slab.code);
+}
+console.log('静态样本检查通过，804 个库位、498 条材料理论质量');
+
 const base = new URL('./js/', import.meta.url);
 const { TwinEngine, STEP_NAME } = await import(new URL('twin/engine.js', base));
 const { DigitalTwin } = await import(new URL('twin/twin.js', base));
@@ -9,6 +25,7 @@ const { SCENARIO } = await import(new URL('twin/scenario.js', base));
 const { predictCycle, OPTIMIZE_PARAMS } = await import(new URL('twin/physics.js', base));
 
 const engine = new TwinEngine(SCENARIO);
+assert.deepEqual([SCENARIO.slots.length, engine.materials.length], [56, 28]);
 const twin = new DigitalTwin({ wearOf: () => 0 });
 
 // 模拟 8 倍速跑 120 秒现场时间
@@ -73,4 +90,7 @@ if (frame.kpi.moves < 1) {
   console.error('❌ 冒烟测试失败：960 仿真秒内未完成任何搬运，状态机可能卡住');
   process.exit(1);
 }
+assert.equal(twin.exportCsv().split('\n')[0].split(',').length, 13);
+assert.equal(OPTIMIZE_PARAMS.length, 6);
+assert(Number.isFinite(predictCycle(engine.params, s).energyKwh));
 console.log('✅ 冒烟测试通过');

@@ -88,6 +88,9 @@
         }
         const cells = buf.length / 4;
         log(`帧缓冲中心 160×160：平均亮度 ${(sum / cells).toFixed(1)}，峰值 ${mx.toFixed(0)}，非背景像素 ${((nonBg / cells) * 100).toFixed(1)}%`);
+        if (!gl || info.render.calls < 1 || nonBg / cells < 0.01) {
+          throw new Error('WebGL 绘制调用或中心亮像素不足');
+        }
         log('SELFCHECK_OK', 'ok');
         render();
         fetch(`/__selfcheck?ok=1&moves=${frame.kpi.moves}&meshes=${scene.materialMeshes.size}&calls=${info.render.calls}&lum=${(sum / cells).toFixed(1)}&nonbg=${((nonBg / cells) * 100).toFixed(1)}`).catch(() => {});

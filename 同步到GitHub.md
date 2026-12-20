@@ -163,4 +163,4 @@ Pages 会在推送后 1 分钟左右自动重新部署（不需要手动操作�
 |---|---|
 | **Gitee**（国内快） | 新建仓库 → 同样 `git remote add origin https://gitee.com/<用户名>/<仓库>.git` → 推送；到仓库「服务 → Gitee Pages」部署（需实名认证，审核后生效） |
 | **Vercel / Netlify** | 导入同一 GitHub 仓库，Root Directory 填 `digital-twin`，构建命令与输出目录留空（纯静态），得到 `https://xxx.vercel.app/` |
-| **只发文件** | 直接发 `single\index.html`（2.15 MB）给对方，双击即看，不需要任何平台 |
+| **只发文件** | 直接发 `single\index.html`（约 2.45 MiB）给对方，双击即看，不需要任何平台 |

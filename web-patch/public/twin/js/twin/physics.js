@@ -1,20 +1,14 @@
 /**
  * 多物理量耦合模型 + 设计迭代优化模型。
  *
- * 一、耦合关系（多维 / 多物理量）
- *   运动学（速度 v）→ 电机功率 P → 电流 I → 温升 ΔT → 振动 RMS
- *                       ↘ 载荷 m 参与功率与振动
- *                       ↘ 累计能耗 E（kWh）
- *   再叠加设备健康度 wear（轴承磨损/轨道不平顺等退化因素），构成
- *   「机械—电气—热—振动」四学科耦合的孪生体物理层。
- *
+ * 速度、载荷和磨损共同驱动功率与振动，功率用于计算电流、温度和累计电量。
  * 默认系数为工程估算，实际值需结合设备曲线和分轴电流标定。
  */
 import { SLAB } from './scenario.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-/** 默认标定参数（可由运行数据回归得到，见 README 2.0 第 5 章）。 */
+/** 演示参数，尚未经过现场标定。 */
 export const PHYSICS = {
   P_idle: 3.0,
   k_v: 12,
@@ -39,6 +33,13 @@ export function drivePower(crane, wear = 0) {
   const hoist = Math.max(0, crane.vz) / 1000;
   return PHYSICS.P_idle + (PHYSICS.k_v + PHYSICS.k_l * load) * travel +
     (5 + load) * 9.81 * hoist / 0.85 + 2.5 * wear;
+}
+
+export function nextTemperature(previous, power, crane, wear, dt) {
+  const p = PHYSICS;
+  const speed = Math.hypot(crane.vx, crane.vy, crane.vz) / 1000;
+  const target = p.ambientTemp + p.tempP * power + p.tempV2 * speed * speed + wear * 6;
+  return previous + (target - previous) * clamp(dt / p.tempTau, 0, 1);
 }
 
 /** 三相电流（A）：由功率反解。 */
@@ -67,13 +68,12 @@ export function measureSensors(crane, state, dt) {
   const vibration = p.vibBase + p.vibV * speed + p.vibLoad * loadT + wear * 4.2 + (Math.random() - 0.5) * 0.25;
 
   // 3) 温度（热维度）：一阶惯性跟随功率
-  const target = p.ambientTemp + p.tempP * powerKw + p.tempV2 * speed * speed + wear * 6;
-  state.temp = (state.temp ?? p.ambientTemp) + (target - state.temp) * clamp(dt / p.tempTau, 0, 1);
+  state.temp = crane.motorTemp ?? nextTemperature(state.temp ?? p.ambientTemp, powerKw, crane, wear, dt);
 
   // 4) 能耗累积
   state.energy = crane.energyKwh ?? ((state.energy ?? 0) + (powerKw * dt) / 3600);
 
-  // 5) 健康度：振动与温度越界扣分（ISO 10816 参照 4.5 mm/s / 75 ℃ 预警）
+  // 5) 健康度：振动与温度越界扣分（演示阈值 4.5 mm/s / 75 ℃ 预警）
   const vibPenalty = Math.max(0, vibration - 4.5) * 9;
   const tempPenalty = Math.max(0, state.temp - 75) * 2.2;
   const tiltBias = clamp(state.tiltBias ?? 0, 0, 6);
@@ -153,7 +153,7 @@ export const OPTIMIZE_PARAMS = [
   { key: 'vx', label: '大车 X 速度', unit: 'mm/s', min: 300, max: 1400, step: 50 },
   { key: 'vy', label: '小车 Y 速度', unit: 'mm/s', min: 100, max: 630, step: 10 },
   { key: 'vz', label: '起升 Z 速度', unit: 'mm/s', min: 50, max: 155, step: 5 },
-  { key: 'lift', label: '安全起升高度', unit: 'mm', min: 2000, max: 9000, step: 250 },
+  { key: 'lift', label: '安全起升高度', unit: 'mm', min: 5000, max: 9000, step: 250 },
   { key: 'vOpen', label: '夹钳开合速度', unit: 'mm/s', min: 50, max: 150, step: 10 },
   { key: 'safeDistance', label: '避让安全距离', unit: 'mm', min: 15000, max: 30000, step: 1000 },
 ];

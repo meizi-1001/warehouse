@@ -39,7 +39,7 @@
         <div class="status-strip">
           <div class="stat"><span class="k">数据源</span><span class="v accent" id="pill-source">仿真引擎</span></div>
           <div class="stat"><span class="k">同步延时</span><span class="v" id="pill-latency">-- ms</span></div>
-          <div class="stat"><span class="k">孪生残差</span><span class="v" id="pill-residual">-- %</span></div>
+          <div class="stat"><span class="k">平均残差</span><span class="v" id="pill-residual">-- %</span></div>
           <div class="stat"><span class="k">渲染</span><span class="v" id="pill-fps">-- FPS</span></div>
           <div class="stat"><span class="k">时间尺度</span><span class="v accent" id="pill-scale">8×</span></div>
           <div class="stat"><span class="k">5G 链路</span><span class="v" id="pill-link">--</span></div>
@@ -68,13 +68,13 @@
             <span><i class="dot" style="background: #1f4b6e"></i>空库位</span>
           </div>
           <div id="toasts"></div>
-          <div id="hint">左键旋转 · 滚轮缩放 · 右键平移 · 点击右侧行车卡片可聚焦</div>
+          <div id="hint">左键旋转 · 滚轮缩放 · 右键平移 · 点击行车卡片跟随，再次点击退出</div>
         </section>
 
         <aside id="panels">
           <section class="card" id="card-cranes">
             <header>
-              <h3>实时映射 <em>设备层 · 毫秒级</em></h3>
+              <h3>实时映射 <em>设备状态</em></h3>
               <span class="badge" id="crane-count">--</span>
             </header>
             <p class="tip" id="crane-spacing" hidden></p>
@@ -89,24 +89,26 @@
           </section>
 
           <section class="card" id="card-kpi">
-            <header><h3>运行 KPI <em>秒级 / 班次级</em></h3></header>
+            <header><h3>运行 KPI <em>当前与累计</em></h3></header>
             <div class="kpi-grid" id="kpi-grid"></div>
             <canvas id="chart-kpi" class="chart short"></canvas>
           </section>
 
           <section class="card" id="card-opt">
-            <header><h3>设计迭代优化 <em>孪生体 → 物理实体</em></h3></header>
+            <header><h3>设计迭代优化 <em>内置仿真</em></h3></header>
             <div class="opt-params" id="opt-params"></div>
+            <p class="tip" id="search-result" hidden></p>
             <div class="opt-compare" id="opt-compare"></div>
             <div class="row">
+              <button type="button" class="btn ghost" id="btn-search">自动寻优</button>
               <button type="button" class="btn primary" id="btn-adopt">采纳参数并下发</button>
-              <button type="button" class="btn ghost" id="btn-reset-opt">恢复默认</button>
+              <button type="button" class="btn ghost" id="btn-reset-opt">撤销调整</button>
             </div>
-            <p class="tip">预测单车无等待节拍和能耗。采纳参数仅作用于内置仿真。</p>
+            <p class="tip">单车预测不含调头和等待。自动寻优按双车四单总用时选取方案，采纳后应用于仿真。</p>
           </section>
 
           <section class="card" id="card-sensor-io">
-            <header><h3>传感器互动 <em>物理感知 → 孪生体</em></h3></header>
+            <header><h3>传感器互动 <em>观测设备与模拟注入</em></h3></header>
             <div class="sensor-io" id="sensor-io"></div>
           </section>
 

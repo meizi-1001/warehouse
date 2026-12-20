@@ -31,10 +31,11 @@ const state = {
 };
 
 // ===== 组装 =====
-const twin = new DigitalTwin({
+const simulation = new DigitalTwin({
   wearOf: code => state.wear.get(code) ?? 0,
   tiltOf: code => state.tilt.get(code) ?? 0,
 });
+let twin = simulation;
 const engine = new TwinEngine(SCENARIO);
 engine.wearOf = code => state.wear.get(code) ?? 0;
 const scene = new TwinScene(document.getElementById('scene'));
@@ -62,10 +63,7 @@ const ui = new CockpitUI({
       twin.calibrate(code);
       twin.pushEvent('ok', `传感器互动：${code} 磨损与偏载注入已清零，恢复标称状态`, engine.simNow);
     } else {
-      twin.pushEvent('warn', `传感器互动：${code} 轴承磨损注入 ${(value * 100).toFixed(0)}%（实测振动与孪生残差将上升）`, engine.simNow);
-    }
-    if (state.kind === 'http') {
-      state.source?.ingestSensors?.(code, [{ kind: 'wear', value, ts: Date.now() }]);
+      twin.pushEvent('warn', `传感器互动：${code} 轴承磨损注入 ${(value * 100).toFixed(0)}%（仿真振动随磨损变化）`, engine.simNow);
     }
   },
   onInject: (kind, code) => inject(kind, code),
@@ -73,7 +71,7 @@ const ui = new CockpitUI({
     twin.calibrate(code);
     const pct = Math.round((state.wear.get(code) ?? 0) * 100);
     twin.pushEvent('ok', `在线标定完成：已将 ${code} 当前退化水平（${pct}%）同步至孪生预测基准`, engine.simNow);
-    ui.toast('ok', `${code} 孪生预测模型已完成在线标定，残差已收敛`);
+    ui.toast('ok', `${code} 已更新仿真基准，请观察后续残差`);
   },
 });
 
@@ -106,7 +104,11 @@ function handleStatus(status) {
 }
 
 function startMock() {
+  if (state.replay) stopReplay();
   state.kind = 'mock';
+  ui.twin = twin = simulation;
+  state.liveFrame = twin.frame;
+  ui.smoothVals = {};
   state.source?.stop();
   if (state.warehouse !== SCENARIO) {
     state.warehouse = SCENARIO;
@@ -122,7 +124,12 @@ function startMock() {
 }
 
 async function startHttp() {
+  if (state.replay) stopReplay();
   state.kind = 'http';
+  state.dropFrames = 0;
+  state.liveFrame = null;
+  ui.twin = twin = new DigitalTwin();
+  ui.smoothVals = {};
   ui.setSource('http', '正在连接 mini-wms…');
   const source = new HttpSource({ base: '', useStream: true });
   state.source?.stop();
@@ -130,18 +137,21 @@ async function startHttp() {
   try {
     await source.connect(
       warehouse => {
+        if (state.source !== source) throw new Error('数据源已切换');
         state.warehouse = warehouse;
         diag('warehouse', `slots=${warehouse.slots?.length ?? 0} cranes=${warehouse.cranes?.length ?? 0} x=[${warehouse.bay?.xStart}..${warehouse.bay?.xEnd}] y=[${warehouse.bay?.yStart}..${warehouse.bay?.yEnd}]`);
         scene.loadWarehouse(warehouse);
         ui.build(warehouse);
         ui.bindSensorIO();
+        ui.setSource('http', 'WMS 遥测');
         ui.toast('ok', `已装载真实库区：${warehouse.slots?.length ?? 0} 个库位 / ${warehouse.cranes?.length ?? 0} 部行车`);
       },
-      handleFrame,
-      handleStatus,
+      frame => { if (state.source === source) handleFrame(frame); },
+      status => { if (state.source === source) handleStatus(status); },
     );
     diag('connected', `source=${state.kind}`);
   } catch (err) {
+    if (state.source !== source) return;
     diag('http_error', `${err && err.message ? err.message : err}`);
     ui.toast('danger', `接入真实后端失败：${err.message}，已回退仿真引擎`);
     startMock();
@@ -161,7 +171,7 @@ document.getElementById('crane-list').addEventListener('click', ev => {
   const card = ev.target.closest('.crane-card[data-code]');
   if (!card) return;
   scene.focusCrane(card.dataset.code);
-  ui.toast('ok', `视角已聚焦至行车 ${card.dataset.code}`);
+  ui.toast('ok', `${scene.followCode ? '正在跟随行车 ' + scene.followCode : '已退出跟随'}`);
 });
 
 document.getElementById('speed-seg').addEventListener('click', ev => {
@@ -186,7 +196,7 @@ document.getElementById('btn-export').addEventListener('click', () => {
   a.download = `twin-run-data-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
   a.click();
   URL.revokeObjectURL(url);
-  ui.toast('ok', `已导出 ${twin.history.length} 条运行数据（可用于离线回归标定）`);
+  ui.toast('ok', `已导出 ${twin.history.filter(s => !s.estimated).length} 条运行数据（可用于离线回归标定）`);
 });
 
 /** 传感器互动注入：全部作用到物理/传感模型，孪生体会真实响应。 */
@@ -198,18 +208,12 @@ function inject(kind, code) {
     ui.syncWear(code);
     twin.pushEvent('warn', `传感器互动：${code} 冲击振动注入，累计磨损升至 ${(next * 100).toFixed(0)}%`, engine.simNow);
     ui.toast('warn', `${code} 冲击振动注入：磨损 ${(next * 100).toFixed(0)}%`);
-    if (state.kind === 'http') {
-      state.source?.ingestSensors?.(code, [{ kind: 'vibration', value: 6.8, ts: Date.now() }]);
-    }
   } else if (kind === 'tilt') {
     const curTilt = state.tilt.get(code) ?? 0;
     const nextTilt = Math.min(6, curTilt + 4.2);
     state.tilt.set(code, nextTilt);
     twin.pushEvent('warn', `传感器互动：${code} 夹钳不同步偏载注入（+${nextTilt.toFixed(1)}°）`, engine.simNow);
     ui.toast('warn', `${code} 偏载注入：预期触发偏载 >4° 告警`);
-    if (state.kind === 'http') {
-      state.source?.ingestSensors?.(code, [{ kind: 'tilt', value: nextTilt, ts: Date.now() }]);
-    }
   } else {
     state.dropFrames = 3;
     ui.toast('warn', '链路丢包注入：连续丢弃 3 帧，观察孪生体断档补偿');
@@ -222,7 +226,7 @@ const scrub = document.getElementById('scrub');
 function stopReplay(finished = false) {
   state.replay = null;
   state.replayItem = null;
-  twin.replaying = false;
+  twin.endReplay();
   if (state.replayTimer) clearInterval(state.replayTimer);
   state.replayTimer = null;
   if (twin.frame) state.liveFrame = twin.frame;
@@ -232,14 +236,14 @@ function stopReplay(finished = false) {
 
 function playReplay(index, autoPlay = true) {
   if (!twin.recording.length) return;
-  twin.replaying = true;
-  state.replay = { index: Math.max(0, Math.min(index, twin.recording.length - 1)) };
+  const windowFrames = twin.beginReplay();
+  state.replay = { index: Math.max(0, Math.min(index, windowFrames.length - 1)) };
   if (state.replayTimer) clearInterval(state.replayTimer);
   state.replayTimer = null;
   if (autoPlay) {
     state.replayTimer = setInterval(() => {
       if (!state.replay) return;
-      if (state.replay.index >= twin.recording.length - 1) {
+      if (state.replay.index >= windowFrames.length - 1) {
         stopReplay(true);
         return;
       }
@@ -251,7 +255,7 @@ function playReplay(index, autoPlay = true) {
 }
 
 function feedReplay() {
-  const item = twin.recording[state.replay.index];
+  const item = twin.replayWindow[state.replay.index];
   if (!item) return;
   state.replayItem = item;
   state.liveFrame = item.frame;
@@ -261,7 +265,7 @@ function feedReplay() {
   ui.update(item.frame, item);
   ui.setTimeline({
     index: state.replay.index,
-    total: twin.recording.length,
+    total: twin.replayWindow.length,
     replaying: true,
     label: `回放 ${time}`,
   });

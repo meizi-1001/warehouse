@@ -133,7 +133,7 @@
         const entry = ensureFrame(page, conf);
         frames.forEach((v, k) => v.iframe.classList.toggle('active', k === page));
         if (!entry.loaded) {
-          loading.textContent = conf.heavy ? '正在加载 3D 模型（约 60 MB）…' : '正在加载页面…';
+          loading.textContent = conf.heavy ? '正在加载 3D 模型（约 54 MiB）…' : '正在加载页面…';
           loading.classList.add('show');
         } else {
           loading.classList.remove('show');
